@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "Personal Finance Command Center",
+    "slug": "pfcc-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "pfcc",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "com.pfcc.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#101110"
+      }
+    }
+  }
+}

@@ -1,0 +1,58 @@
+# Render Blueprint — $0/month free-tier deployment for the FastAPI backend
+# Note: Free web services spin down after 15 minutes of inactivity and have 512 MB RAM.
+# All sensitive values are marked `sync: false` — paste them from your local backend/.env
+# inside the Render Dashboard. Never commit secrets to git.
+
+services:
+  - type: web
+    name: meridian-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_NAME
+        value: Meridian Personal Finance
+      - key: DEFAULT_CURRENCY
+        value: INR
+      - key: DEFAULT_TIMEZONE
+        value: Asia/Kolkata
+      - key: LOG_LEVEL
+        value: INFO
+      - key: TEMPORAL_ENABLED
+        value: "false"
+      - key: REDIS_ENABLED
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: pfcc-documents
+      - key: SUPABASE_REALTIME_ENABLED
+        value: "true"
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        value: mailto:admin@example.com
+      - key: CORS_ORIGINS
+        sync: false
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: KMS_MASTER_KEY_B64
+        sync: false

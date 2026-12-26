@@ -1,0 +1,1 @@
+"""Budgets domain package."""
