@@ -68,6 +68,21 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 120
     auth_rate_limit_per_minute: int = 20
 
+    @field_validator(
+        "upstash_redis_rest_url",
+        "upstash_redis_rest_token",
+        "supabase_url",
+        "supabase_anon_key",
+        "supabase_service_role_key",
+        "cors_origins_raw",
+        mode="before",
+    )
+    @classmethod
+    def _strip_surrounding_quotes(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip().strip('"').strip("'")
+        return value
+
     @field_validator("default_currency")
     @classmethod
     def _validate_currency(cls, value: str) -> str:
@@ -83,7 +98,7 @@ class Settings(BaseSettings):
     @property
     def database_url_async(self) -> str:
         """Normalize Postgres URLs (e.g. Neon/Supabase/Render) for async psycopg3."""
-        url = self.database_url.strip()
+        url = self.database_url.strip().strip('"').strip("'")
         if not url:
             return ""
         if url.startswith("postgres://"):

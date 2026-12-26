@@ -143,12 +143,11 @@ async def check_database_health() -> dict[str, Any]:
     if not settings.database_url_async:
         return {"status": "unconfigured", "latency_ms": None}
 
-    engine = get_engine()
-    if engine is None:
-        return {"status": "unconfigured", "latency_ms": None}
-
     start = time.perf_counter()
     try:
+        engine = get_engine()
+        if engine is None:
+            return {"status": "unconfigured", "latency_ms": None}
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         latency_ms = round((time.perf_counter() - start) * 1000, 2)

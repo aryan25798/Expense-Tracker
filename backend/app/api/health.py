@@ -15,6 +15,17 @@ from app.core.resources import get_process_resource_snapshot
 router = APIRouter(tags=["health"])
 
 
+@router.get("/")
+async def root() -> dict[str, str]:
+    """Friendly root endpoint so visiting the API URL directly shows status."""
+    return {
+        "service": "meridian-api",
+        "status": "ok",
+        "health": "/health",
+        "ready": "/ready",
+    }
+
+
 @router.get("/health")
 async def liveness() -> dict[str, str]:
     """Fast liveness probe — confirms the API process is running."""
