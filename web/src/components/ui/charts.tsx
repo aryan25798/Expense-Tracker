@@ -217,10 +217,10 @@ export function MonthlyTrendChart({
 
   return (
     <div className="relative space-y-2 overflow-hidden">
-      <div className="w-full overflow-x-auto">
+      <div className="w-full">
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-          className="h-44 w-full min-w-[300px]"
+          className="h-44 w-full"
           role="img"
           aria-label="Monthly income versus expense trend"
         >

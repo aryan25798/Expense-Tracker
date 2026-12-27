@@ -479,7 +479,7 @@ export function AIAssistantPanel({
               subtitle="Streaming multi-agent analysis backed by your real ledger"
               noPadding
             >
-              <div className="max-h-[520px] min-h-[340px] space-y-4 overflow-y-auto p-5">
+              <div className="max-h-[520px] min-h-[340px] space-y-4 overflow-y-auto overscroll-contain p-5">
                 {messages.length === 0 ? (
                   <div className="space-y-4 py-8 text-center">
                     <div

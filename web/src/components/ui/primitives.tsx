@@ -348,7 +348,7 @@ export function Drawer({ open, onClose, title, subtitle, children }: DrawerProps
             <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-5">{children}</div>
+        <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5">{children}</div>
       </div>
     </div>
   );

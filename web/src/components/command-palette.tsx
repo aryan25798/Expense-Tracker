@@ -373,7 +373,7 @@ export function CommandPalette({
         <div
           id="command-palette-listbox"
           role="listbox"
-          className="max-h-[55vh] overflow-y-auto py-2"
+          className="max-h-[55vh] overflow-y-auto overscroll-contain py-2"
         >
           {Object.entries(grouped).map(([section, entries]) => (
             <div key={section} className="mb-2">
