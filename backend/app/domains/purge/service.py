@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, literal, select, union_all, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import Base
@@ -127,8 +127,45 @@ async def _count_table_rows(session: AsyncSession, table_name: str, user_id: uui
     return int(res.scalar_one() or 0)
 
 
-async def _delete_table_rows(session: AsyncSession, table_name: str, user_id: uuid.UUID) -> int:
-    count_before = await _count_table_rows(session, table_name, user_id)
+async def _count_tables_bulk(
+    session: AsyncSession,
+    table_names: list[str],
+    user_id: uuid.UUID,
+    *,
+    chunk_size: int = 20,
+) -> dict[str, int]:
+    """Count rows across many user-owned tables using batched UNION ALL queries."""
+    counts: dict[str, int] = dict.fromkeys(table_names, 0)
+    for i in range(0, len(table_names), chunk_size):
+        chunk = table_names[i : i + chunk_size]
+        selects = [
+            select(
+                literal(name).label("table_name"),
+                func.count().label("row_count"),
+            )
+            .select_from(Base.metadata.tables[name])
+            .where(Base.metadata.tables[name].c.user_id == user_id)
+            for name in chunk
+        ]
+        stmt = union_all(*selects)
+        res = await session.execute(stmt)
+        for row in res.all():
+            counts[str(row.table_name)] = int(row.row_count or 0)
+    return counts
+
+
+async def _delete_table_rows(
+    session: AsyncSession,
+    table_name: str,
+    user_id: uuid.UUID,
+    *,
+    known_count: int | None = None,
+) -> int:
+    count_before = (
+        known_count
+        if known_count is not None
+        else await _count_table_rows(session, table_name, user_id)
+    )
     if count_before == 0:
         return 0
     table = Base.metadata.tables[table_name]
@@ -151,7 +188,10 @@ async def _delete_table_rows(session: AsyncSession, table_name: str, user_id: uu
             .where(table.c.user_id == user_id)
             .values(parent_message_id=None)
         )
-    await session.execute(delete(table).where(table.c.user_id == user_id))
+    res = await session.execute(delete(table).where(table.c.user_id == user_id))
+    rowcount = getattr(res, "rowcount", None)
+    if isinstance(rowcount, int) and rowcount >= 0:
+        return rowcount
     return count_before
 
 
@@ -172,21 +212,11 @@ def _job_to_response(job: AccountPurgeJob) -> PurgeJobResponse:
 
 async def build_purge_preview(session: AsyncSession, user: User) -> PurgePreviewResponse:
     """Compute exact live record counts across all 40 user-owned tables before deletion."""
-    fin_count = 0
-    for tbl in FINANCIAL_TABLES_IN_ORDER:
-        fin_count += await _count_table_rows(session, tbl, user.id)
-
-    doc_count = 0
-    for tbl in DOCUMENT_TABLES_IN_ORDER:
-        doc_count += await _count_table_rows(session, tbl, user.id)
-
-    ai_count = 0
-    for tbl in AI_TABLES_IN_ORDER:
-        ai_count += await _count_table_rows(session, tbl, user.id)
-
-    sys_count = 0
-    for tbl in SYSTEM_TABLES_IN_ORDER:
-        sys_count += await _count_table_rows(session, tbl, user.id)
+    table_counts = await _count_tables_bulk(session, ALL_USER_OWNED_TABLES, user.id)
+    fin_count = sum(table_counts.get(tbl, 0) for tbl in FINANCIAL_TABLES_IN_ORDER)
+    doc_count = sum(table_counts.get(tbl, 0) for tbl in DOCUMENT_TABLES_IN_ORDER)
+    ai_count = sum(table_counts.get(tbl, 0) for tbl in AI_TABLES_IN_ORDER)
+    sys_count = sum(table_counts.get(tbl, 0) for tbl in SYSTEM_TABLES_IN_ORDER)
 
     storage_keys = list(
         (
@@ -297,11 +327,16 @@ async def _run_purge_stages(
             }
         )
 
+        # Pre-count all 40 tables in batched UNION ALL queries so empty tables are skipped.
+        pre_counts = await _count_tables_bulk(session, ALL_USER_OWNED_TABLES, user_id)
+
         # Stage 3: Delete document extracted rows & metadata (before transactions/accounts)
         job.current_stage = "delete_documents"
         doc_deleted = 0
         for tbl in DOCUMENT_TABLES_IN_ORDER:
-            n = await _delete_table_rows(session, tbl, user_id)
+            n = await _delete_table_rows(
+                session, tbl, user_id, known_count=pre_counts.get(tbl, 0)
+            )
             deleted_counts[tbl] = deleted_counts.get(tbl, 0) + n
             doc_deleted += n
         await session.commit()
@@ -316,13 +351,18 @@ async def _run_purge_stages(
 
         # Stage 4: Delete user preferences (may FK financial_accounts) & financial records
         job.current_stage = "delete_financial"
-        pref_deleted = await _delete_table_rows(session, "user_preferences", user_id)
+        pref_deleted = await _delete_table_rows(
+            session, "user_preferences", user_id, known_count=pre_counts.get("user_preferences", 0)
+        )
+        pre_counts["user_preferences"] = 0
         deleted_counts["user_preferences"] = (
             deleted_counts.get("user_preferences", 0) + pref_deleted
         )
         fin_deleted = 0
         for tbl in FINANCIAL_TABLES_IN_ORDER:
-            n = await _delete_table_rows(session, tbl, user_id)
+            n = await _delete_table_rows(
+                session, tbl, user_id, known_count=pre_counts.get(tbl, 0)
+            )
             deleted_counts[tbl] = deleted_counts.get(tbl, 0) + n
             fin_deleted += n
         await session.commit()
@@ -339,7 +379,9 @@ async def _run_purge_stages(
         job.current_stage = "delete_ai"
         ai_deleted = 0
         for tbl in AI_TABLES_IN_ORDER:
-            n = await _delete_table_rows(session, tbl, user_id)
+            n = await _delete_table_rows(
+                session, tbl, user_id, known_count=pre_counts.get(tbl, 0)
+            )
             deleted_counts[tbl] = deleted_counts.get(tbl, 0) + n
             ai_deleted += n
         await session.commit()
@@ -356,7 +398,9 @@ async def _run_purge_stages(
         job.current_stage = "delete_system"
         sys_deleted = 0
         for tbl in SYSTEM_TABLES_IN_ORDER:
-            n = await _delete_table_rows(session, tbl, user_id)
+            n = await _delete_table_rows(
+                session, tbl, user_id, known_count=pre_counts.get(tbl, 0)
+            )
             deleted_counts[tbl] = deleted_counts.get(tbl, 0) + n
             sys_deleted += n
         await session.commit()
@@ -371,11 +415,8 @@ async def _run_purge_stages(
 
         # Stage 7: Verify zero orphaned rows remain across ALL 40 tables
         job.current_stage = "verify_deletion"
-        remaining_by_table: dict[str, int] = {}
-        for tbl in ALL_USER_OWNED_TABLES:
-            rem = await _count_table_rows(session, tbl, user_id)
-            if rem > 0:
-                remaining_by_table[tbl] = rem
+        remaining_counts = await _count_tables_bulk(session, ALL_USER_OWNED_TABLES, user_id)
+        remaining_by_table = {tbl: cnt for tbl, cnt in remaining_counts.items() if cnt > 0}
         verification_ok = len(remaining_by_table) == 0 and storage_failed == 0
         stages.append(
             {

@@ -193,3 +193,31 @@ async def test_purge_guards_and_complete_populated_account_isolation(
     assert (
         await db_session.execute(select(User).where(User.id == user_b_id))
     ).scalar_one_or_none() is not None
+
+
+async def test_unhandled_500_preserves_cors_for_allowed_origin_only() -> None:
+    from fastapi import FastAPI
+    from httpx import ASGITransport
+    from httpx import AsyncClient as HttpxClient
+
+    from app.core.config import get_settings
+    from app.core.errors import register_error_handlers
+
+    test_app = FastAPI()
+    register_error_handlers(test_app)
+
+    @test_app.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("simulated crash")
+
+    allowed_origin = get_settings().cors_origins[0]
+    transport = ASGITransport(app=test_app, raise_app_exceptions=False)
+    async with HttpxClient(transport=transport, base_url="http://test") as client:
+        res_allowed = await client.get("/boom", headers={"Origin": allowed_origin})
+        assert res_allowed.status_code == 500
+        assert res_allowed.headers.get("access-control-allow-origin") == allowed_origin
+        assert res_allowed.headers.get("access-control-allow-credentials") == "true"
+
+        res_unlisted = await client.get("/boom", headers={"Origin": "https://evil.example"})
+        assert res_unlisted.status_code == 500
+        assert "access-control-allow-origin" not in res_unlisted.headers
