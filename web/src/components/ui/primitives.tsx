@@ -500,6 +500,112 @@ export function SkeletonRows({ count = 4 }: { count?: number }) {
   );
 }
 
+/* -------------------------------------------------------------------------- */
+/* MetricCard                                                                 */
+/* -------------------------------------------------------------------------- */
+
+export type MetricTone = "neutral" | "positive" | "negative" | "warning" | "info";
+
+export function MetricCard({
+  label,
+  value,
+  subtitle,
+  tone = "neutral",
+  icon,
+  onClick,
+  className = "",
+}: {
+  label: string;
+  value: ReactNode;
+  subtitle?: ReactNode;
+  tone?: MetricTone;
+  icon?: ReactNode;
+  onClick?: () => void;
+  className?: string;
+}) {
+  const valueColor =
+    tone === "positive"
+      ? "var(--pos-text)"
+      : tone === "negative"
+        ? "var(--neg-text)"
+        : tone === "warning"
+          ? "var(--warn-text)"
+          : tone === "info"
+            ? "var(--info-text)"
+            : "var(--text)";
+
+  const content = (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
+          {label}
+        </span>
+        {icon && (
+          <span className="shrink-0" style={{ color: "var(--text-muted)" }}>
+            {icon}
+          </span>
+        )}
+      </div>
+      <div
+        className="num-tabular mt-1.5 text-xl font-semibold tracking-[-0.02em]"
+        style={{ color: valueColor }}
+      >
+        {value}
+      </div>
+      {subtitle && (
+        <div className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
+          {subtitle}
+        </div>
+      )}
+    </>
+  );
+
+  const baseStyle: React.CSSProperties = {
+    backgroundColor: "var(--surface)",
+    borderColor: "var(--border)",
+    boxShadow: "var(--shadow-subtle)",
+  };
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`w-full rounded-xl border p-4 text-left transition-colors hover:border-[var(--border-strong)] cursor-pointer ${className}`}
+        style={baseStyle}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className={`rounded-xl border p-4 ${className}`} style={baseStyle}>
+      {content}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* ErrorBanner & SuccessBanner                                                */
+/* -------------------------------------------------------------------------- */
+
+export function SuccessBanner({ message }: { message: string }) {
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-2 rounded-lg border px-4 py-3 text-sm"
+      style={{
+        backgroundColor: "var(--pos-bg)",
+        borderColor: "transparent",
+        color: "var(--pos-text)",
+      }}
+    >
+      <span>{message}</span>
+    </div>
+  );
+}
+
 export function ErrorBanner({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div

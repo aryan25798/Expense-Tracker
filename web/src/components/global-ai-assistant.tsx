@@ -364,15 +364,15 @@ export function GlobalAIAssistant({
         </button>
       )}
 
-      {/* Refined Launcher — Mobile / Tablet (<1024px), clear of bottom nav + safe area */}
-      {showLauncher && (
+      {/* Refined Launcher — Mobile / Tablet (<1024px): only show Resume pill when minimized with messages (bottom nav already has Copilot) */}
+      {minimized && hasDraftOrMessages && (
         <button
           type="button"
           onClick={() => {
             setOpen(true);
             setMinimized(false);
           }}
-          aria-label={minimized && messages.length > 0 ? "Resume Meridian Copilot" : "Ask Meridian Copilot"}
+          aria-label="Resume Meridian Copilot"
           className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 inline-flex h-10 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors cursor-pointer lg:hidden"
           style={{
             backgroundColor: "var(--surface)",
@@ -382,8 +382,8 @@ export function GlobalAIAssistant({
           }}
         >
           <MessageSquare className="h-4 w-4 shrink-0" strokeWidth={1.75} style={{ color: "var(--accent)" }} />
-          <span>Ask</span>
-          {minimized && messages.length > 0 && (
+          <span>Resume</span>
+          {messages.length > 0 && (
             <span
               className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono-num text-[10px] font-semibold"
               style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { CreditCard, PieChart, Plus, Receipt, Repeat } from "lucide-react";
 import {
   apiClient,
   ApiError,
@@ -11,6 +12,19 @@ import {
   type CreditCardsSummaryResponse,
   type SubscriptionsSummaryResponse,
 } from "@/lib/api-client";
+import { UtilizationMeter } from "./ui/charts";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  ErrorBanner,
+  FormField,
+  Input,
+  MetricCard,
+  Panel,
+  Select,
+  SkeletonRows,
+} from "./ui/primitives";
 
 function fmt(amount: string, currency: string): string {
   const num = Number(amount);
@@ -22,12 +36,6 @@ function fmt(amount: string, currency: string): string {
     maximumFractionDigits: 2,
   }).format(num);
 }
-
-const inputStyle = {
-  backgroundColor: "var(--surface-muted)",
-  borderColor: "var(--border)",
-  color: "var(--text)",
-};
 
 export function CreditCardsPanel({
   currency,
@@ -85,80 +93,155 @@ export function CreditCardsPanel({
 
   return (
     <div className="space-y-6">
-      {error && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>
-          {error}
-        </p>
-      )}
+      {error && <ErrorBanner message={error} onRetry={() => void load()} />}
 
       {data && (
         <div className="grid gap-4 sm:grid-cols-3">
-          {[
-            { label: "Total Credit Limit", val: fmt(data.total_limit, currency) },
-            { label: "Total Outstanding", val: fmt(data.total_outstanding, currency) },
-            { label: "Overall Utilization", val: `${data.overall_utilization_pct}%` },
-          ].map((m) => (
-            <div key={m.label} className="rounded-xl border p-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-              <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>{m.label}</p>
-              <p className="mt-1 text-xl font-semibold tabular-nums">{m.val}</p>
-            </div>
-          ))}
+          <MetricCard label="Total credit limit" value={fmt(data.total_limit, currency)} />
+          <MetricCard
+            label="Total outstanding"
+            value={fmt(data.total_outstanding, currency)}
+            tone={Number(data.total_outstanding) > 0 ? "negative" : "neutral"}
+          />
+          <MetricCard
+            label="Overall utilization"
+            value={`${data.overall_utilization_pct}%`}
+            tone={Number(data.overall_utilization_pct) >= 70 ? "warning" : "positive"}
+          />
         </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border p-5 lg:col-span-2" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Credit Cards</h3>
-          <div className="mt-4 space-y-3">
-            {data?.cards.map((card) => (
-              <div key={card.id} className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="font-semibold">{card.issuer} {card.card_name} ••{card.last4}</p>
-                    <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                      Billing day {card.billing_day} · Due day {card.due_day}
-                    </p>
+        <Panel
+          title="Credit cards"
+          subtitle="Balances, credit limits, billing cycles, and utilization"
+          className="lg:col-span-2"
+          noPadding
+        >
+          {!data ? (
+            <SkeletonRows count={3} />
+          ) : data.cards.length === 0 ? (
+            <EmptyState
+              icon={<CreditCard className="h-4 w-4" strokeWidth={1.75} />}
+              title="No credit cards added"
+              description="Add your credit cards to track statements, utilization, and due dates."
+            />
+          ) : (
+            <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+              {data?.cards.map((card) => (
+                <li key={card.id} className="space-y-2.5 px-5 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold" style={{ color: "var(--text)" }}>
+                        {card.issuer} {card.card_name} ••{card.last4}
+                      </p>
+                      <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
+                        Billing day {card.billing_day} · Due day {card.due_day}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="num-tabular text-sm font-semibold" style={{ color: "var(--text)" }}>
+                        {fmt(card.current_outstanding, card.currency)}
+                      </p>
+                      <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
+                        of {fmt(card.credit_limit, card.currency)} ({card.utilization_pct}%)
+                      </p>
+                    </div>
                   </div>
-                  <div className="text-right tabular-nums">
-                    <p className="font-bold">{fmt(card.current_outstanding, card.currency)}</p>
-                    <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                      of {fmt(card.credit_limit, card.currency)} ({card.utilization_pct}%)
-                    </p>
-                  </div>
-                </div>
-                <div className="mt-2 h-2 w-full rounded-full overflow-hidden" style={{ backgroundColor: "var(--border)" }}>
-                  <div
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${Math.min(100, Number(card.utilization_pct))}%`,
-                      backgroundColor: Number(card.utilization_pct) > 70 ? "var(--err-text)" : "var(--accent)",
-                    }}
+                  <UtilizationMeter
+                    value={Number(card.current_outstanding)}
+                    max={Number(card.credit_limit)}
+                    label={`${card.card_name} credit utilization`}
                   />
-                </div>
-              </div>
-            ))}
-            {data && data.cards.length === 0 && (
-              <p className="py-4 text-sm" style={{ color: "var(--text-muted)" }}>No credit cards added yet.</p>
-            )}
-          </div>
-        </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
 
-        <form onSubmit={(e) => void handleCreate(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Add Credit Card</h3>
-          <input required placeholder="Issuer (e.g. HDFC)" value={issuer} onChange={(e) => setIssuer(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <input required placeholder="Card name (e.g. Regalia)" value={cardName} onChange={(e) => setCardName(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <div className="grid grid-cols-2 gap-2">
-            <input required maxLength={4} minLength={4} placeholder="Last 4" value={last4} onChange={(e) => setLast4(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-            <input required type="number" min="1" step="0.01" placeholder="Credit limit" value={limit} onChange={(e) => setLimit(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <input required type="number" min="1" max="28" placeholder="Billing day" value={billingDay} onChange={(e) => setBillingDay(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-            <input required type="number" min="1" max="28" placeholder="Due day" value={dueDay} onChange={(e) => setDueDay(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-          </div>
-          <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>
-            Add Card
-          </button>
-        </form>
+        <Panel title="Add credit card" subtitle="Track billing cycle and payment due day">
+          <form onSubmit={(e) => void handleCreate(e)} className="space-y-3.5">
+            <FormField label="Issuer" htmlFor="cc-issuer">
+              <Input
+                id="cc-issuer"
+                required
+                placeholder="e.g. HDFC"
+                value={issuer}
+                onChange={(e) => setIssuer(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Card name" htmlFor="cc-name">
+              <Input
+                id="cc-name"
+                required
+                placeholder="e.g. Regalia"
+                value={cardName}
+                onChange={(e) => setCardName(e.target.value)}
+              />
+            </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Last 4 digits" htmlFor="cc-last4">
+                <Input
+                  id="cc-last4"
+                  required
+                  maxLength={4}
+                  minLength={4}
+                  inputMode="numeric"
+                  placeholder="4321"
+                  value={last4}
+                  onChange={(e) => setLast4(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+              <FormField label="Credit limit" htmlFor="cc-limit">
+                <Input
+                  id="cc-limit"
+                  required
+                  type="number"
+                  min="1"
+                  step="0.01"
+                  placeholder="100000"
+                  value={limit}
+                  onChange={(e) => setLimit(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Billing day" htmlFor="cc-bill-day">
+                <Input
+                  id="cc-bill-day"
+                  required
+                  type="number"
+                  min="1"
+                  max="28"
+                  value={billingDay}
+                  onChange={(e) => setBillingDay(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+              <FormField label="Due day" htmlFor="cc-due-day">
+                <Input
+                  id="cc-due-day"
+                  required
+                  type="number"
+                  min="1"
+                  max="28"
+                  value={dueDay}
+                  onChange={(e) => setDueDay(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+            </div>
+            <Button
+              type="submit"
+              className="w-full"
+              icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            >
+              Add card
+            </Button>
+          </form>
+        </Panel>
       </div>
     </div>
   );
@@ -216,77 +299,129 @@ export function SubscriptionsPanel({ currency }: { currency: string }) {
 
   return (
     <div className="space-y-6">
-      {error && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>
-          {error}
-        </p>
-      )}
+      {error && <ErrorBanner message={error} onRetry={() => void load()} />}
+
       {data && (
         <div className="grid gap-4 sm:grid-cols-3">
-          {[
-            { label: "Active Subscriptions", val: String(data.active_count) },
-            { label: "Monthly Commitment", val: fmt(data.monthly_total, currency) },
-            { label: "Annual Commitment", val: fmt(data.annual_total, currency) },
-          ].map((m) => (
-            <div key={m.label} className="rounded-xl border p-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-              <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>{m.label}</p>
-              <p className="mt-1 text-xl font-semibold tabular-nums">{m.val}</p>
-            </div>
-          ))}
+          <MetricCard label="Active subscriptions" value={String(data.active_count)} />
+          <MetricCard label="Monthly commitment" value={fmt(data.monthly_total, currency)} />
+          <MetricCard label="Annual commitment" value={fmt(data.annual_total, currency)} />
         </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border p-5 lg:col-span-2" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Subscriptions</h3>
-          <div className="mt-4 space-y-2">
-            {data?.subscriptions.map((sub) => (
-              <div key={sub.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <div>
-                  <span className="font-semibold">{sub.provider}</span>
-                  <span className="ml-2 text-xs" style={{ color: "var(--text-muted)" }}>
-                    {sub.billing_cycle} · {sub.status} · renews {sub.next_renewal_date}
-                  </span>
-                  {sub.price_changed && sub.last_amount && (
-                    <span className="ml-2 text-xs font-medium" style={{ color: "var(--warn-text)" }}>
-                      (was {fmt(sub.last_amount, sub.currency)})
+        <Panel
+          title="Subscriptions"
+          subtitle="Recurring services, renewals, and price changes"
+          className="lg:col-span-2"
+          noPadding
+        >
+          {!data ? (
+            <SkeletonRows count={3} />
+          ) : data.subscriptions.length === 0 ? (
+            <EmptyState
+              icon={<Repeat className="h-4 w-4" strokeWidth={1.75} />}
+              title="No subscriptions tracked"
+              description="Track recurring services to monitor renewal dates and annual commitments."
+            />
+          ) : (
+            <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+              {data?.subscriptions.map((sub) => (
+                <li
+                  key={sub.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate font-medium" style={{ color: "var(--text)" }}>
+                        {sub.provider}
+                      </span>
+                      <Badge tone={sub.status === "active" ? "positive" : "neutral"}>
+                        {sub.status}
+                      </Badge>
+                      {sub.price_changed && sub.last_amount && (
+                        <Badge tone="warning">was {fmt(sub.last_amount, sub.currency)}</Badge>
+                      )}
+                    </div>
+                    <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                      {sub.billing_cycle} · Renews {sub.next_renewal_date}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
+                      {fmt(sub.amount, sub.currency)}
                     </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-semibold tabular-nums">{fmt(sub.amount, sub.currency)}</span>
-                  <button
-                    type="button"
-                    onClick={() => void toggleStatus(sub.id, sub.status === "active" ? "cancelled" : "active")}
-                    className="text-xs underline cursor-pointer"
-                    style={{ color: sub.status === "active" ? "var(--err-text)" : "var(--accent)" }}
-                  >
-                    {sub.status === "active" ? "Cancel" : "Reactivate"}
-                  </button>
-                </div>
-              </div>
-            ))}
-            {data && data.subscriptions.length === 0 && (
-              <p className="py-4 text-sm" style={{ color: "var(--text-muted)" }}>No subscriptions tracked yet.</p>
-            )}
-          </div>
-        </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        void toggleStatus(sub.id, sub.status === "active" ? "cancelled" : "active")
+                      }
+                      style={{ color: sub.status === "active" ? "var(--neg-text)" : "var(--accent)" }}
+                    >
+                      {sub.status === "active" ? "Cancel" : "Reactivate"}
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
 
-        <form id="create-subscription-form" onSubmit={(e) => void handleCreate(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Add Subscription</h3>
-          <input required placeholder="Provider (e.g. Netflix)" value={provider} onChange={(e) => setProvider(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <input required type="number" step="0.01" min="0.01" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-          <select value={cycle} onChange={(e) => setCycle(e.target.value as BillingCycle)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-            <option value="weekly">Weekly</option>
-            <option value="monthly">Monthly</option>
-            <option value="quarterly">Quarterly</option>
-            <option value="annual">Annual</option>
-          </select>
-          <input required type="date" value={renewal} onChange={(e) => setRenewal(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>
-            Save Subscription
-          </button>
-        </form>
+        <Panel title="Add subscription" subtitle="Record a recurring payment">
+          <form id="create-subscription-form" onSubmit={(e) => void handleCreate(e)} className="space-y-3.5">
+            <FormField label="Provider" htmlFor="sub-provider">
+              <Input
+                id="sub-provider"
+                required
+                placeholder="e.g. Cloud Drive"
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Amount" htmlFor="sub-amount">
+              <Input
+                id="sub-amount"
+                required
+                type="number"
+                step="0.01"
+                min="0.01"
+                placeholder="499.00"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="num-tabular"
+              />
+            </FormField>
+            <FormField label="Billing cycle" htmlFor="sub-cycle">
+              <Select
+                id="sub-cycle"
+                value={cycle}
+                onChange={(e) => setCycle(e.target.value as BillingCycle)}
+              >
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+                <option value="quarterly">Quarterly</option>
+                <option value="annual">Annual</option>
+              </Select>
+            </FormField>
+            <FormField label="Next renewal date" htmlFor="sub-renewal">
+              <Input
+                id="sub-renewal"
+                required
+                type="date"
+                value={renewal}
+                onChange={(e) => setRenewal(e.target.value)}
+              />
+            </FormField>
+            <Button
+              type="submit"
+              className="w-full"
+              icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            >
+              Save subscription
+            </Button>
+          </form>
+        </Panel>
       </div>
     </div>
   );
@@ -345,63 +480,124 @@ export function BudgetsPanel({ currency, accounts }: { currency: string; account
   const expenseAccounts = accounts.filter((a) => a.account_type === "expense");
 
   return (
-    <div className="grid gap-6 lg:grid-cols-3">
-      <div className="rounded-xl border p-5 lg:col-span-2" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-        <h3 className="text-base font-semibold">Budgets (Ledger-Computed Spend)</h3>
-        {error && (
-          <p className="mt-3 rounded-lg px-3 py-2 text-xs" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>
-            {error}
-          </p>
-        )}
-        <div className="mt-4 space-y-3">
-          {data?.budgets.map((b) => (
-            <div key={b.id} className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <div>
-                  <span className="font-semibold">{b.name}</span>
-                  <span className="ml-2 text-xs" style={{ color: "var(--text-muted)" }}>
-                    {b.start_date} to {b.end_date}
-                  </span>
-                </div>
-                <span className="font-semibold tabular-nums" style={{ color: b.is_over_budget ? "var(--err-text)" : "var(--text)" }}>
-                  {fmt(b.spent_amount, b.currency)} / {fmt(b.amount_limit, b.currency)} ({b.utilization_pct}%)
-                </span>
-              </div>
-              <div className="mt-2 h-2 w-full rounded-full overflow-hidden" style={{ backgroundColor: "var(--border)" }}>
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${Math.min(100, Number(b.utilization_pct))}%`,
-                    backgroundColor: b.is_over_budget ? "var(--err-text)" : "var(--accent)",
-                  }}
-                />
-              </div>
-            </div>
-          ))}
-          {data && data.budgets.length === 0 && (
-            <p className="py-4 text-sm" style={{ color: "var(--text-muted)" }}>No budgets configured yet.</p>
-          )}
-        </div>
-      </div>
+    <div className="space-y-6">
+      {error && <ErrorBanner message={error} onRetry={() => void load()} />}
 
-      <form onSubmit={(e) => void handleCreate(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-        <h3 className="text-base font-semibold">New Budget</h3>
-        <input required placeholder="Budget name" value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-        <input required type="number" step="0.01" min="0.01" placeholder="Limit amount" value={limit} onChange={(e) => setLimit(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-        <select value={expenseAccountId} onChange={(e) => setExpenseAccountId(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-          <option value="">All expense accounts</option>
-          {expenseAccounts.map((a) => (
-            <option key={a.id} value={a.id}>{a.name}</option>
-          ))}
-        </select>
-        <div className="grid grid-cols-2 gap-2">
-          <input required type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="rounded-lg border px-3 py-2 text-xs" style={inputStyle} />
-          <input required type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="rounded-lg border px-3 py-2 text-xs" style={inputStyle} />
-        </div>
-        <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>
-          Create Budget
-        </button>
-      </form>
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Panel
+          title="Budgets"
+          subtitle="Spending limits computed directly from posted ledger entries"
+          className="lg:col-span-2"
+          noPadding
+        >
+          {!data ? (
+            <SkeletonRows count={3} />
+          ) : data.budgets.length === 0 ? (
+            <EmptyState
+              icon={<PieChart className="h-4 w-4" strokeWidth={1.75} />}
+              title="No budgets configured"
+              description="Set category or total spending limits to monitor your pace each month."
+            />
+          ) : (
+            <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+              {data?.budgets.map((b) => (
+                <li key={b.id} className="space-y-2.5 px-5 py-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-semibold" style={{ color: "var(--text)" }}>
+                          {b.name}
+                        </span>
+                        {b.is_over_budget && <Badge tone="negative">Over budget</Badge>}
+                      </div>
+                      <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
+                        {b.start_date} to {b.end_date}
+                      </p>
+                    </div>
+                    <span
+                      className="num-tabular font-semibold"
+                      style={{ color: b.is_over_budget ? "var(--neg-text)" : "var(--text)" }}
+                    >
+                      {fmt(b.spent_amount, b.currency)} / {fmt(b.amount_limit, b.currency)} ({b.utilization_pct}%)
+                    </span>
+                  </div>
+                  <UtilizationMeter
+                    value={Number(b.spent_amount)}
+                    max={Number(b.amount_limit)}
+                    label={`${b.name} budget utilization`}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel title="New budget" subtitle="Create a monthly spending cap">
+          <form onSubmit={(e) => void handleCreate(e)} className="space-y-3.5">
+            <FormField label="Budget name" htmlFor="bgt-name">
+              <Input
+                id="bgt-name"
+                required
+                placeholder="e.g. Dining & groceries"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Limit amount" htmlFor="bgt-limit">
+              <Input
+                id="bgt-limit"
+                required
+                type="number"
+                step="0.01"
+                min="0.01"
+                placeholder="15000"
+                value={limit}
+                onChange={(e) => setLimit(e.target.value)}
+                className="num-tabular"
+              />
+            </FormField>
+            <FormField label="Expense category" htmlFor="bgt-cat">
+              <Select
+                id="bgt-cat"
+                value={expenseAccountId}
+                onChange={(e) => setExpenseAccountId(e.target.value)}
+              >
+                <option value="">All expense accounts</option>
+                {expenseAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </Select>
+            </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Start date" htmlFor="bgt-start">
+                <Input
+                  id="bgt-start"
+                  required
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                />
+              </FormField>
+              <FormField label="End date" htmlFor="bgt-end">
+                <Input
+                  id="bgt-end"
+                  required
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                />
+              </FormField>
+            </div>
+            <Button
+              type="submit"
+              className="w-full"
+              icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            >
+              Create budget
+            </Button>
+          </form>
+        </Panel>
+      </div>
     </div>
   );
 }
@@ -475,99 +671,174 @@ export function BillsPanel({
 
   return (
     <div className="space-y-6">
-      {error && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>
-          {error}
-        </p>
-      )}
+      {error && <ErrorBanner message={error} onRetry={() => void load()} />}
 
       {data && (
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="rounded-xl border p-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-            <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>Upcoming / Overdue Total</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums">{fmt(data.upcoming_total, currency)}</p>
-          </div>
-          <div className="rounded-xl border p-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-            <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>Overdue Bills</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums">{data.overdue_count}</p>
-          </div>
+          <MetricCard label="Upcoming / overdue total" value={fmt(data.upcoming_total, currency)} />
+          <MetricCard
+            label="Overdue bills"
+            value={String(data.overdue_count)}
+            tone={data.overdue_count > 0 ? "negative" : "positive"}
+          />
         </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border p-5 lg:col-span-2 space-y-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-semibold">Bills &amp; EMIs</h3>
-            <div className="flex flex-wrap gap-2">
-              <select value={paySourceId} onChange={(e) => setPaySourceId(e.target.value)} className="rounded-lg border px-2 py-1 text-xs" style={inputStyle}>
-                <option value="">Pay from account...</option>
+        <Panel
+          title="Bills & EMIs"
+          subtitle="Track due dates and post payments straight to your ledger"
+          className="lg:col-span-2"
+          noPadding
+        >
+          <div
+            className="grid gap-3 border-b px-5 py-3.5 sm:grid-cols-2"
+            style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
+          >
+            <FormField label="Pay from account" htmlFor="bill-pay-src">
+              <Select
+                id="bill-pay-src"
+                value={paySourceId}
+                onChange={(e) => setPaySourceId(e.target.value)}
+              >
+                <option value="">Select account…</option>
                 {assetOrLiability.map((a) => (
                   <option key={a.id} value={a.id}>{a.name}</option>
                 ))}
-              </select>
-              <select value={payExpenseId} onChange={(e) => setPayExpenseId(e.target.value)} className="rounded-lg border px-2 py-1 text-xs" style={inputStyle}>
-                <option value="">Expense account...</option>
+              </Select>
+            </FormField>
+            <FormField label="Expense category" htmlFor="bill-pay-exp">
+              <Select
+                id="bill-pay-exp"
+                value={payExpenseId}
+                onChange={(e) => setPayExpenseId(e.target.value)}
+              >
+                <option value="">Select category…</option>
                 {expenseAccounts.map((a) => (
                   <option key={a.id} value={a.id}>{a.name}</option>
                 ))}
-              </select>
-            </div>
+              </Select>
+            </FormField>
           </div>
-          <div className="space-y-2">
-            {data?.bills.map((bill) => (
-              <div key={bill.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <div>
-                  <span className="font-semibold">{bill.title}</span>
-                  <span className="ml-2 text-xs font-medium" style={{ color: bill.status === "overdue" ? "var(--err-text)" : "var(--text-muted)" }}>
-                    {bill.category} · {bill.status} · due {bill.due_date} · {bill.recurrence.replace("_", " ")}
-                  </span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-semibold tabular-nums">{fmt(bill.amount, bill.currency)}</span>
-                  {bill.status !== "paid" && (
-                    <button
-                      type="button"
-                      onClick={() => void handlePay(bill.id)}
-                      className="rounded-md px-2.5 py-1 text-xs font-semibold cursor-pointer"
-                      style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-                    >
-                      Pay
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-            {data && data.bills.length === 0 && (
-              <p className="py-4 text-sm" style={{ color: "var(--text-muted)" }}>No bills scheduled yet.</p>
-            )}
-          </div>
-        </div>
 
-        <form id="create-bill-form" onSubmit={(e) => void handleCreate(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Add Bill / EMI</h3>
-          <input required placeholder="Title (e.g. Home Rent)" value={title} onChange={(e) => setTitle(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <input required type="number" step="0.01" min="0.01" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-          <div className="grid grid-cols-2 gap-2">
-            <select value={category} onChange={(e) => setCategory(e.target.value)} className="rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-              <option value="utility">Utility</option>
-              <option value="rent">Rent</option>
-              <option value="emi">EMI</option>
-              <option value="insurance">Insurance</option>
-              <option value="tax">Tax</option>
-              <option value="other">Other</option>
-            </select>
-            <select value={recurrence} onChange={(e) => setRecurrence(e.target.value as "one_time" | "monthly" | "quarterly" | "annual")} className="rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-              <option value="one_time">One-time</option>
-              <option value="monthly">Monthly</option>
-              <option value="quarterly">Quarterly</option>
-              <option value="annual">Annual</option>
-            </select>
-          </div>
-          <input required type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>
-            Schedule Bill
-          </button>
-        </form>
+          {!data ? (
+            <SkeletonRows count={3} />
+          ) : data.bills.length === 0 ? (
+            <EmptyState
+              icon={<Receipt className="h-4 w-4" strokeWidth={1.75} />}
+              title="No bills scheduled"
+              description="Schedule utilities, rent, or EMIs to receive timely reminders."
+            />
+          ) : (
+            <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+              {data?.bills.map((bill) => (
+                <li
+                  key={bill.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate font-medium" style={{ color: "var(--text)" }}>
+                        {bill.title}
+                      </span>
+                      <Badge
+                        tone={
+                          bill.status === "paid"
+                            ? "positive"
+                            : bill.status === "overdue"
+                              ? "negative"
+                              : "warning"
+                        }
+                      >
+                        {bill.status}
+                      </Badge>
+                    </div>
+                    <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                      {bill.category} · Due {bill.due_date} · {bill.recurrence.replace("_", " ")}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <span className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
+                      {fmt(bill.amount, bill.currency)}
+                    </span>
+                    {bill.status !== "paid" && (
+                      <Button size="sm" onClick={() => void handlePay(bill.id)}>
+                        Pay
+                      </Button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
+        <Panel title="Add bill / EMI" subtitle="Schedule a new obligation">
+          <form id="create-bill-form" onSubmit={(e) => void handleCreate(e)} className="space-y-3.5">
+            <FormField label="Title" htmlFor="bill-title">
+              <Input
+                id="bill-title"
+                required
+                placeholder="e.g. Internet fiber"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Amount" htmlFor="bill-amount">
+              <Input
+                id="bill-amount"
+                required
+                type="number"
+                step="0.01"
+                min="0.01"
+                placeholder="999.00"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="num-tabular"
+              />
+            </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Category" htmlFor="bill-cat">
+                <Select id="bill-cat" value={category} onChange={(e) => setCategory(e.target.value)}>
+                  <option value="utility">Utility</option>
+                  <option value="rent">Rent</option>
+                  <option value="emi">EMI</option>
+                  <option value="insurance">Insurance</option>
+                  <option value="tax">Tax</option>
+                  <option value="other">Other</option>
+                </Select>
+              </FormField>
+              <FormField label="Recurrence" htmlFor="bill-rec">
+                <Select
+                  id="bill-rec"
+                  value={recurrence}
+                  onChange={(e) => setRecurrence(e.target.value as "one_time" | "monthly" | "quarterly" | "annual")}
+                >
+                  <option value="one_time">One-time</option>
+                  <option value="monthly">Monthly</option>
+                  <option value="quarterly">Quarterly</option>
+                  <option value="annual">Annual</option>
+                </Select>
+              </FormField>
+            </div>
+            <FormField label="Due date" htmlFor="bill-due">
+              <Input
+                id="bill-due"
+                required
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+              />
+            </FormField>
+            <Button
+              type="submit"
+              className="w-full"
+              icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            >
+              Schedule bill
+            </Button>
+          </form>
+        </Panel>
       </div>
     </div>
   );

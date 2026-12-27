@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ArrowRight, FileText, Upload } from "lucide-react";
 import {
   apiClient,
   ApiError,
@@ -8,12 +9,16 @@ import {
   type DocumentDetailResponse,
   type DocumentResponse,
 } from "@/lib/api-client";
-
-const inputStyle = {
-  backgroundColor: "var(--surface-muted)",
-  borderColor: "var(--border)",
-  color: "var(--text)",
-};
+import {
+  Badge,
+  Button,
+  EmptyState,
+  ErrorBanner,
+  FormField,
+  Panel,
+  Select,
+  SuccessBanner,
+} from "./ui/primitives";
 
 export function DocumentsPanel({
   accounts,
@@ -117,125 +122,192 @@ export function DocumentsPanel({
 
   return (
     <div className="space-y-6">
-      {error && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>
-          {error}
-        </p>
-      )}
-      {message && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--ok-bg)", color: "var(--ok-text)" }}>
-          {message}
-        </p>
-      )}
+      {error && <ErrorBanner message={error} />}
+      {message && <SuccessBanner message={message} />}
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <form id="upload-statement-form" onSubmit={(e) => void handleUpload(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Upload Statement / Receipt</h3>
-          <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-            CSV, XLSX, PDF, JPEG, PNG (max 10 MB). Scanned for malware and staged for review.
-          </p>
-          <select value={category} onChange={(e) => setCategory(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-            <option value="bank_statement">Bank Statement</option>
-            <option value="credit_card_statement">Credit Card Statement</option>
-            <option value="receipt">Receipt</option>
-            <option value="tax_form">Tax Form</option>
-            <option value="insurance_policy">Insurance Policy</option>
-          </select>
-          <input
-            type="file"
-            required
-            accept=".csv,.xlsx,.pdf,.jpg,.jpeg,.png"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="w-full text-xs"
-          />
-          <button type="submit" disabled={uploading || !file} className="w-full rounded-lg py-2 text-sm font-semibold disabled:opacity-60 cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>
-            {uploading ? "Scanning & extracting..." : "Upload & Extract"}
-          </button>
-        </form>
-
-        <div className="rounded-xl border p-5 lg:col-span-2 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Uploaded Documents</h3>
-          <div className="space-y-2">
-            {docs.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => void openDoc(d.id)}
-                className="flex w-full items-center justify-between rounded-lg border p-3 text-left text-sm cursor-pointer"
-                style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}
+        <Panel
+          title="Upload statement or receipt"
+          subtitle="CSV, XLSX, PDF, JPEG, PNG (max 15 MB). Scanned and staged for review."
+        >
+          <form id="upload-statement-form" onSubmit={(e) => void handleUpload(e)} className="space-y-4">
+            <FormField label="Document category" htmlFor="doc-category">
+              <Select
+                id="doc-category"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
               >
-                <div>
-                  <p className="font-semibold">{d.filename}</p>
-                  <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-                    {d.file_format} · {d.status} · {d.extracted_row_count} extracted · {d.imported_row_count} imported
-                  </p>
-                </div>
-                <span className="text-xs font-semibold" style={{ color: "var(--accent)" }}>Review →</span>
-              </button>
-            ))}
-            {docs.length === 0 && (
-              <p className="text-sm" style={{ color: "var(--text-muted)" }}>No documents uploaded yet.</p>
-            )}
-          </div>
-        </div>
+                <option value="bank_statement">Bank statement</option>
+                <option value="credit_card_statement">Credit card statement</option>
+                <option value="receipt">Receipt</option>
+                <option value="tax_form">Tax form</option>
+                <option value="insurance_policy">Insurance policy</option>
+              </Select>
+            </FormField>
+            <FormField label="Select file" htmlFor="doc-file">
+              <input
+                id="doc-file"
+                type="file"
+                required
+                accept=".csv,.xlsx,.pdf,.jpg,.jpeg,.png"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                className="w-full rounded-lg border px-3 py-2 text-xs"
+                style={{
+                  backgroundColor: "var(--surface-subtle)",
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text)",
+                }}
+              />
+            </FormField>
+            <Button
+              type="submit"
+              className="w-full"
+              loading={uploading}
+              disabled={!file}
+              icon={<Upload className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            >
+              {uploading ? "Scanning & extracting…" : "Upload & extract"}
+            </Button>
+          </form>
+        </Panel>
+
+        <Panel
+          title="Uploaded documents"
+          subtitle="Select a document to review extracted items before importing"
+          className="lg:col-span-2"
+          noPadding
+        >
+          {docs.length === 0 ? (
+            <EmptyState
+              icon={<FileText className="h-4 w-4" strokeWidth={1.75} />}
+              title="No documents uploaded"
+              description="Upload a bank statement, card statement, or receipt to extract and reconcile transactions."
+            />
+          ) : (
+            <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+              {docs.map((d) => (
+                <li key={d.id}>
+                  <button
+                    type="button"
+                    onClick={() => void openDoc(d.id)}
+                    className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)] cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium" style={{ color: "var(--text)" }}>
+                        {d.filename}
+                      </p>
+                      <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                        {d.file_format} · {d.status} · {d.extracted_row_count} extracted · {d.imported_row_count} imported
+                      </p>
+                    </div>
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1 text-xs font-medium"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      Review
+                      <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
       </div>
 
       {selected && (
-        <section className="rounded-xl border p-5 space-y-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-semibold">Review: {selected.document.filename}</h3>
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                Duplicates flagged: {String(selected.document.reconciliation_summary.duplicate_count ?? 0)} · Ambiguous: {String(selected.document.reconciliation_summary.ambiguous_count ?? 0)}
-              </p>
+        <Panel
+          title={`Review: ${selected.document.filename}`}
+          subtitle={`Duplicates flagged: ${String(selected.document.reconciliation_summary.duplicate_count ?? 0)} · Ambiguous: ${String(selected.document.reconciliation_summary.ambiguous_count ?? 0)}`}
+          noPadding
+        >
+          <div
+            className="flex flex-wrap items-end gap-3 border-b px-5 py-3.5"
+            style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
+          >
+            <div className="min-w-[140px] flex-1">
+              <FormField label="Asset account" htmlFor="imp-asset">
+                <Select id="imp-asset" value={assetId} onChange={(e) => setAssetId(e.target.value)}>
+                  <option value="">Select…</option>
+                  {assets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </Select>
+              </FormField>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <select value={assetId} onChange={(e) => setAssetId(e.target.value)} className="rounded-lg border px-2 py-1 text-xs" style={inputStyle}>
-                <option value="">Asset account...</option>
-                {assets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-              <select value={expenseId} onChange={(e) => setExpenseId(e.target.value)} className="rounded-lg border px-2 py-1 text-xs" style={inputStyle}>
-                <option value="">Expense account...</option>
-                {expenses.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-              <select value={incomeId} onChange={(e) => setIncomeId(e.target.value)} className="rounded-lg border px-2 py-1 text-xs" style={inputStyle}>
-                <option value="">Income account...</option>
-                {incomes.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-              <button type="button" onClick={() => void handleImport()} className="rounded-lg px-3 py-1 text-xs font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>
-                Import Approved
-              </button>
+            <div className="min-w-[140px] flex-1">
+              <FormField label="Expense account" htmlFor="imp-expense">
+                <Select id="imp-expense" value={expenseId} onChange={(e) => setExpenseId(e.target.value)}>
+                  <option value="">Select…</option>
+                  {expenses.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </Select>
+              </FormField>
             </div>
+            <div className="min-w-[140px] flex-1">
+              <FormField label="Income account" htmlFor="imp-income">
+                <Select id="imp-income" value={incomeId} onChange={(e) => setIncomeId(e.target.value)}>
+                  <option value="">Select…</option>
+                  {incomes.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </Select>
+              </FormField>
+            </div>
+            <Button size="sm" onClick={() => void handleImport()}>
+              Import approved
+            </Button>
           </div>
 
-          <div className="space-y-2">
+          <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
             {selected.items.map((item) => (
-              <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-xs" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <div>
-                  <span className="font-semibold">#{item.row_index} {item.description}</span>
-                  <span className="ml-2" style={{ color: "var(--text-muted)" }}>
-                    {item.tx_type} · {item.review_status} · conf {item.confidence}
-                  </span>
-                  {item.is_duplicate && (
-                    <span className="ml-2 font-bold" style={{ color: "var(--warn-text)" }}>DUPLICATE</span>
-                  )}
+              <li
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium" style={{ color: "var(--text)" }}>
+                      #{item.row_index} {item.description}
+                    </span>
+                    <Badge tone={item.review_status === "approved" ? "positive" : item.review_status === "rejected" ? "negative" : "neutral"}>
+                      {item.review_status}
+                    </Badge>
+                    {item.is_duplicate && <Badge tone="warning">Duplicate</Badge>}
+                  </div>
+                  <p className="num-tabular mt-0.5" style={{ color: "var(--text-muted)" }}>
+                    {item.tx_type} · Confidence {item.confidence}
+                  </p>
                   {item.validation_notes && (
-                    <p className="mt-0.5" style={{ color: "var(--warn-text)" }}>{item.validation_notes}</p>
+                    <p className="mt-0.5" style={{ color: "var(--warn-text)" }}>
+                      {item.validation_notes}
+                    </p>
                   )}
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-bold tabular-nums">{item.amount ? `${item.amount} ${item.currency}` : "—"}</span>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
+                    {item.amount ? `${item.amount} ${item.currency}` : "—"}
+                  </span>
                   {item.review_status !== "imported" && (
-                    <>
-                      <button type="button" onClick={() => void setItemStatus(item.id, "approved")} className="underline cursor-pointer" style={{ color: "var(--ok-text)" }}>Approve</button>
-                      <button type="button" onClick={() => void setItemStatus(item.id, "rejected")} className="underline cursor-pointer" style={{ color: "var(--err-text)" }}>Reject</button>
-                    </>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void setItemStatus(item.id, "approved")}
+                        style={{ color: "var(--pos-text)" }}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void setItemStatus(item.id, "rejected")}
+                        style={{ color: "var(--neg-text)" }}
+                      >
+                        Reject
+                      </Button>
+                    </div>
                   )}
                 </div>
-              </div>
+              </li>
             ))}
-          </div>
-        </section>
+          </ul>
+        </Panel>
       )}
     </div>
   );

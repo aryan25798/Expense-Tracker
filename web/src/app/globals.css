@@ -6,50 +6,63 @@
 }
 
 /* ============================================================================
- * Meridian Design System — Light Theme (Warm Alabaster & Deep Pine)
+ * Meridian Design System — Light Theme (Institutional Navy, Cobalt & Slate)
  * Single primary typeface: Inter (tabular numerals for all financial data)
  * Single icon library: Lucide (outline, strokeWidth 1.75)
  * ============================================================================ */
 :root,
 :root[data-theme="light"] {
-  --bg: #faf9f6;
+  --bg: #f8fafc;
   --surface: #ffffff;
   --surface-elevated: #ffffff;
-  --surface-subtle: #f3f1ec;
-  --surface-hover: #ece9e2;
-  --surface-muted: #f3f1ec;
+  --surface-subtle: #f1f5f9;
+  --surface-hover: #e2e8f0;
+  --surface-muted: #f1f5f9;
 
-  --border: #e6e2da;
-  --border-strong: #d2ccc0;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
 
-  --text: #141619;
-  --text-secondary: #4b5059;
-  --text-muted: #6c727d;
+  --text: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
 
-  --accent: #14532d;
-  --accent-hover: #166534;
+  /* Brand & interactive cobalt blue */
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
   --accent-fg: #ffffff;
-  --accent-soft: #ecfdf3;
-  --accent-secondary: #1e3a5f;
+  --accent-soft: #eff6ff;
+  --accent-secondary: #0b1f3a;
 
-  --pos-bg: #ecfdf3;
-  --pos-text: #15803d;
-  --pos-bar: #16a34a;
+  /* Deep Navy navigation rail */
+  --nav-bg: #0b1f3a;
+  --nav-surface: #12294a;
+  --nav-border: rgba(148, 163, 184, 0.16);
+  --nav-text: #f1f5f9;
+  --nav-text-muted: #94a3b8;
+  --nav-hover: rgba(148, 163, 184, 0.12);
+  --nav-active-bg: rgba(59, 130, 246, 0.22);
+  --nav-active-text: #ffffff;
+  --nav-active-indicator: #60a5fa;
+
+  /* Semantic financial status */
+  --pos-bg: #ecfdf5;
+  --pos-text: #047857;
+  --pos-bar: #10b981;
 
   --neg-bg: #fef2f2;
   --neg-text: #b91c1c;
-  --neg-bar: #dc2626;
+  --neg-bar: #ef4444;
 
   --warn-bg: #fffbeb;
   --warn-text: #b45309;
-  --warn-bar: #d97706;
+  --warn-bar: #f59e0b;
 
-  --info-bg: #f0f9ff;
-  --info-text: #0369a1;
+  --info-bg: #eff6ff;
+  --info-text: #1d4ed8;
 
-  /* Legacy aliases so all secondary panels stay harmonized */
-  --ok-bg: #ecfdf3;
-  --ok-text: #15803d;
+  /* Legacy aliases harmonized to new system */
+  --ok-bg: #ecfdf5;
+  --ok-text: #047857;
   --err-bg: #fef2f2;
   --err-text: #b91c1c;
 
@@ -64,10 +77,11 @@
   --duration-base: 180ms;
   --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
 
-  /* Elevation & layout */
-  --shadow-subtle: 0 1px 2px rgba(20, 22, 25, 0.04);
-  --shadow-drawer: -8px 0 32px rgba(20, 22, 25, 0.12);
-  --backdrop: rgba(20, 22, 25, 0.36);
+  /* Restrained elevation */
+  --shadow-subtle: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover: 0 4px 12px rgba(15, 23, 42, 0.06);
+  --shadow-drawer: -8px 0 32px rgba(15, 23, 42, 0.16);
+  --backdrop: rgba(11, 31, 58, 0.42);
   --row-py: 0.75rem;
 }
 
@@ -78,6 +92,26 @@
 .row-pad {
   padding-top: var(--row-py);
   padding-bottom: var(--row-py);
+}
+
+/* Subtle dark-themed scrollbar inside the deep-navy sidebar */
+.navy-nav-scroll {
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+
+.navy-nav-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.navy-nav-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.navy-nav-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
 }
 
 @keyframes pfcc-slide-in-right {
@@ -128,52 +162,64 @@
 }
 
 /* ============================================================================
- * Meridian Design System — Dark Theme (Warm Obsidian & Muted Sage)
+ * Meridian Design System — Dark Theme (Deep Navy-Slate)
  * ============================================================================ */
 :root[data-theme="dark"] {
-  --bg: #101110;
-  --surface: #171918;
-  --surface-elevated: #1b1e1c;
-  --surface-subtle: #1f2220;
-  --surface-hover: #262a27;
-  --surface-muted: #1f2220;
+  --bg: #080d18;
+  --surface: #0f172a;
+  --surface-elevated: #141f36;
+  --surface-subtle: #172238;
+  --surface-hover: #1e2d47;
+  --surface-muted: #172238;
 
-  --border: #2c302d;
-  --border-strong: #3b403c;
+  --border: #1e2d47;
+  --border-strong: #2d4163;
 
-  --text: #f4f3ef;
-  --text-secondary: #b9bdb8;
-  --text-muted: #8c918b;
+  --text: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #8fa1bc;
 
-  --accent: #34d399;
-  --accent-hover: #4ade80;
-  --accent-fg: #0a140f;
-  --accent-soft: #10261c;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(59, 130, 246, 0.16);
   --accent-secondary: #93c5fd;
 
-  --pos-bg: #0f2419;
+  /* Deepest navy rail for dark mode hierarchy */
+  --nav-bg: #060a13;
+  --nav-surface: #0b1322;
+  --nav-border: rgba(148, 163, 184, 0.12);
+  --nav-text: #f1f5f9;
+  --nav-text-muted: #8fa1bc;
+  --nav-hover: rgba(148, 163, 184, 0.10);
+  --nav-active-bg: rgba(59, 130, 246, 0.22);
+  --nav-active-text: #ffffff;
+  --nav-active-indicator: #60a5fa;
+
+  --pos-bg: rgba(16, 185, 129, 0.14);
   --pos-text: #6ee7b7;
-  --pos-bar: #34d399;
+  --pos-bar: #10b981;
 
-  --neg-bg: #2b1414;
+  --neg-bg: rgba(239, 68, 68, 0.14);
   --neg-text: #fca5a5;
-  --neg-bar: #f87171;
+  --neg-bar: #ef4444;
 
-  --warn-bg: #2a1f0b;
+  --warn-bg: rgba(245, 158, 11, 0.14);
   --warn-text: #fcd34d;
-  --warn-bar: #fbbf24;
+  --warn-bar: #f59e0b;
 
-  --info-bg: #0e2230;
-  --info-text: #7dd3fc;
+  --info-bg: rgba(59, 130, 246, 0.16);
+  --info-text: #93c5fd;
 
-  --ok-bg: #0f2419;
+  --ok-bg: rgba(16, 185, 129, 0.14);
   --ok-text: #6ee7b7;
-  --err-bg: #2b1414;
+  --err-bg: rgba(239, 68, 68, 0.14);
   --err-text: #fca5a5;
 
-  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.55);
-  --backdrop: rgba(0, 0, 0, 0.62);
+  --shadow-subtle: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --shadow-card-hover: 0 6px 16px rgba(0, 0, 0, 0.36);
+  --shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.6);
+  --backdrop: rgba(2, 6, 16, 0.72);
 }
 
 html,

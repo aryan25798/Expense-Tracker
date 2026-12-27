@@ -5,6 +5,7 @@ import { ShieldCheck, Lock, Layers } from "lucide-react";
 import { apiClient, ApiError, type UserResponse } from "@/lib/api-client";
 import { setTokens } from "@/lib/auth";
 import { ThemeToggle } from "./theme-toggle";
+import { BrandLogo } from "./ui/brand-logo";
 import { Button, ErrorBanner, FormField, Input, Select } from "./ui/primitives";
 
 interface AuthPanelProps {
@@ -46,18 +47,7 @@ export function AuthPanel({ onAuthenticated }: AuthPanelProps) {
   return (
     <div className="min-h-screen" style={{ backgroundColor: "var(--bg)" }}>
       <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
-        <div className="flex items-center gap-2.5">
-          <div
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-sm font-semibold tracking-tight"
-            style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
-            aria-hidden="true"
-          >
-            M
-          </div>
-          <span className="text-base font-semibold tracking-tight" style={{ color: "var(--text)" }}>
-            Meridian
-          </span>
-        </div>
+        <BrandLogo variant="primary" tone="light" subtitle="Personal Finance" />
         <ThemeToggle />
       </header>
 

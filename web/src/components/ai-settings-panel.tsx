@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { KeyRound, ShieldCheck } from "lucide-react";
 import {
   apiClient,
   ApiError,
@@ -10,12 +11,18 @@ import {
   type ProviderCatalogResponse,
   type UsageSummaryResponse,
 } from "@/lib/api-client";
-
-const inputStyle = {
-  backgroundColor: "var(--surface-muted)",
-  borderColor: "var(--border)",
-  color: "var(--text)",
-};
+import {
+  Badge,
+  Button,
+  EmptyState,
+  ErrorBanner,
+  FormField,
+  Input,
+  MetricCard,
+  Panel,
+  Select,
+  SuccessBanner,
+} from "./ui/primitives";
 
 export function AISettingsPanel() {
   const [catalog, setCatalog] = useState<ProviderCatalogResponse | null>(null);
@@ -123,141 +130,169 @@ export function AISettingsPanel() {
 
   return (
     <div className="space-y-6">
-      {error && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>{error}</p>
-      )}
-      {message && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--ok-bg)", color: "var(--ok-text)" }}>{message}</p>
-      )}
+      {error && <ErrorBanner message={error} />}
+      {message && <SuccessBanner message={message} />}
 
       {usage && (
         <div className="grid gap-4 sm:grid-cols-3">
-          {[
-            { label: "Total AI Requests", val: String(usage.total_requests) },
-            { label: "Total Tokens", val: usage.total_tokens.toLocaleString() },
-            { label: "Estimated Cost (USD)", val: `$${usage.total_estimated_cost_usd}` },
-          ].map((m) => (
-            <div key={m.label} className="rounded-xl border p-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-              <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>{m.label}</p>
-              <p className="mt-1 text-xl font-semibold tabular-nums">{m.val}</p>
-            </div>
-          ))}
+          <MetricCard label="Total AI requests" value={String(usage.total_requests)} />
+          <MetricCard label="Total tokens" value={usage.total_tokens.toLocaleString()} />
+          <MetricCard label="Estimated cost (USD)" value={`$${usage.total_estimated_cost_usd}`} />
         </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border p-5 space-y-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <div>
-            <h3 className="text-base font-semibold">BYOK Credential Vault (AES-256-GCM)</h3>
-            <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-              Keys are envelope-encrypted at rest and never returned to the browser.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            {credentials.map((cred) => (
-              <div key={cred.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <div>
-                  <span className="font-semibold">{cred.provider}</span>
-                  <span className="ml-2 font-mono text-xs" style={{ color: "var(--text-muted)" }}>{cred.key_hint}</span>
-                  <span
-                    className="ml-2 rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                    style={{
-                      backgroundColor: cred.is_verified ? "var(--ok-bg)" : "var(--warn-bg)",
-                      color: cred.is_verified ? "var(--ok-text)" : "var(--warn-text)",
-                    }}
-                  >
-                    {cred.is_verified ? "Verified" : "Unverified"}
-                  </span>
-                </div>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => void handleVerify(cred.provider)} className="text-xs underline cursor-pointer" style={{ color: "var(--accent)" }}>Verify</button>
-                  <button type="button" onClick={() => void handleRevoke(cred.provider)} className="text-xs underline cursor-pointer" style={{ color: "var(--err-text)" }}>Revoke</button>
-                </div>
-              </div>
-            ))}
-            {credentials.length === 0 && (
-              <p className="text-sm" style={{ color: "var(--text-muted)" }}>No provider API keys stored yet.</p>
+        <Panel
+          title="BYOK credential vault (AES-256-GCM)"
+          subtitle="Keys are envelope-encrypted at rest and never returned to the browser"
+        >
+          <div className="space-y-4">
+            {credentials.length === 0 ? (
+              <EmptyState
+                icon={<KeyRound className="h-4 w-4" strokeWidth={1.75} />}
+                title="No provider API keys stored"
+                description="Add your OpenAI or Google Gemini key to enable live multi-agent reasoning."
+              />
+            ) : (
+              <ul className="divide-y rounded-lg border" style={{ borderColor: "var(--border)" }}>
+                {credentials.map((cred) => (
+                  <li key={cred.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold capitalize" style={{ color: "var(--text)" }}>
+                        {cred.provider}
+                      </span>
+                      <span className="font-code text-xs" style={{ color: "var(--text-muted)" }}>
+                        {cred.key_hint}
+                      </span>
+                      <Badge tone={cred.is_verified ? "positive" : "warning"}>
+                        {cred.is_verified ? "Verified" : "Unverified"}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void handleVerify(cred.provider)}
+                        icon={<ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                      >
+                        Verify
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => void handleRevoke(cred.provider)}
+                        style={{ color: "var(--neg-text)" }}
+                      >
+                        Revoke
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             )}
+
+            <form onSubmit={(e) => void handleSaveKey(e)} className="space-y-3 border-t pt-4" style={{ borderColor: "var(--border)" }}>
+              <FormField label="Provider" htmlFor="byok-provider">
+                <Select
+                  id="byok-provider"
+                  value={provider}
+                  onChange={(e) => setProvider(e.target.value as AIProvider)}
+                >
+                  <option value="gemini">Google Gemini</option>
+                  <option value="openai">OpenAI</option>
+                </Select>
+              </FormField>
+              <FormField label="API key" htmlFor="byok-key">
+                <Input
+                  id="byok-key"
+                  type="password"
+                  required
+                  minLength={10}
+                  placeholder="Paste API key (encrypted immediately on backend)"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                />
+              </FormField>
+              <Button type="submit" className="w-full">
+                Encrypt &amp; save key
+              </Button>
+            </form>
           </div>
+        </Panel>
 
-          <form onSubmit={(e) => void handleSaveKey(e)} className="space-y-3 border-t pt-4" style={{ borderColor: "var(--border)" }}>
-            <select value={provider} onChange={(e) => setProvider(e.target.value as AIProvider)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-              <option value="gemini">Google Gemini</option>
-              <option value="openai">OpenAI</option>
-            </select>
-            <input
-              type="password"
-              required
-              minLength={10}
-              placeholder="Paste API key (encrypted immediately on backend)"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              className="w-full rounded-lg border px-3 py-2 text-sm"
-              style={inputStyle}
-            />
-            <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>
-              Encrypt &amp; Save Key
-            </button>
+        <Panel
+          title="Provider & fallback routing"
+          subtitle={
+            prefs
+              ? `Current: ${prefs.preferred_provider.toUpperCase()} / ${prefs.preferred_model}`
+              : "Loading preferences…"
+          }
+        >
+          <form onSubmit={(e) => void handleSavePrefs(e)} className="space-y-4">
+            <FormField label="Preferred provider" htmlFor="pref-provider">
+              <Select
+                id="pref-provider"
+                value={prefProvider}
+                onChange={(e) => {
+                  const p = e.target.value as AIProvider;
+                  setPrefProvider(p);
+                  const first = modelsFor(p)[0];
+                  if (first) setPrefModel(first.id);
+                }}
+              >
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">OpenAI</option>
+              </Select>
+            </FormField>
+            <FormField label="Preferred model" htmlFor="pref-model">
+              <Select
+                id="pref-model"
+                value={prefModel}
+                onChange={(e) => setPrefModel(e.target.value)}
+              >
+                {modelsFor(prefProvider).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.display_name} (${m.input_cost_per_1m_usd}/1M in)
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <FormField label="Fallback provider (optional)" htmlFor="fb-provider">
+              <Select
+                id="fb-provider"
+                value={fbProvider}
+                onChange={(e) => {
+                  const p = e.target.value as AIProvider | "";
+                  setFbProvider(p);
+                  const first = modelsFor(p)[0];
+                  setFbModel(first ? first.id : "");
+                }}
+              >
+                <option value="">None</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="openai">OpenAI</option>
+              </Select>
+            </FormField>
+            {fbProvider && (
+              <FormField label="Fallback model" htmlFor="fb-model">
+                <Select
+                  id="fb-model"
+                  value={fbModel}
+                  onChange={(e) => setFbModel(e.target.value)}
+                >
+                  {modelsFor(fbProvider).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.display_name}
+                    </option>
+                  ))}
+                </Select>
+              </FormField>
+            )}
+            <Button type="submit" className="w-full">
+              Save routing preferences
+            </Button>
           </form>
-        </div>
-
-        <form onSubmit={(e) => void handleSavePrefs(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Provider &amp; Fallback Routing</h3>
-          <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-            Current: {prefs ? `${prefs.preferred_provider.toUpperCase()} / ${prefs.preferred_model}` : "Loading..."}
-          </p>
-          <label className="block text-xs font-medium" style={{ color: "var(--text-muted)" }}>Preferred Provider</label>
-          <select
-            value={prefProvider}
-            onChange={(e) => {
-              const p = e.target.value as AIProvider;
-              setPrefProvider(p);
-              const first = modelsFor(p)[0];
-              if (first) setPrefModel(first.id);
-            }}
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-            style={inputStyle}
-          >
-            <option value="gemini">Google Gemini</option>
-            <option value="openai">OpenAI</option>
-          </select>
-          <label className="block text-xs font-medium" style={{ color: "var(--text-muted)" }}>Preferred Model</label>
-          <select value={prefModel} onChange={(e) => setPrefModel(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-            {modelsFor(prefProvider).map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.display_name} (${m.input_cost_per_1m_usd}/1M in)
-              </option>
-            ))}
-          </select>
-
-          <label className="block text-xs font-medium pt-2" style={{ color: "var(--text-muted)" }}>Fallback Provider (Optional)</label>
-          <select
-            value={fbProvider}
-            onChange={(e) => {
-              const p = e.target.value as AIProvider | "";
-              setFbProvider(p);
-              const first = modelsFor(p)[0];
-              setFbModel(first ? first.id : "");
-            }}
-            className="w-full rounded-lg border px-3 py-2 text-sm"
-            style={inputStyle}
-          >
-            <option value="">None</option>
-            <option value="gemini">Google Gemini</option>
-            <option value="openai">OpenAI</option>
-          </select>
-          {fbProvider && (
-            <select value={fbModel} onChange={(e) => setFbModel(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-              {modelsFor(fbProvider).map((m) => (
-                <option key={m.id} value={m.id}>{m.display_name}</option>
-              ))}
-            </select>
-          )}
-          <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer mt-2" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>
-            Save Routing Preferences
-          </button>
-        </form>
+        </Panel>
       </div>
     </div>
   );

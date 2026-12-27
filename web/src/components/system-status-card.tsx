@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import {
   apiClient,
   ApiError,
@@ -11,6 +12,15 @@ import {
 import { API_BASE_URL } from "@/lib/env";
 import { getLocalStorageStats, type LocalStorageStats } from "@/lib/local-db";
 import { getClientPerfSnapshot, type ClientPerfSnapshot } from "@/lib/perf-monitor";
+import {
+  Badge,
+  Button,
+  ErrorBanner,
+  MetricCard,
+  Panel,
+  SkeletonRows,
+  type BadgeTone,
+} from "./ui/primitives";
 
 interface StatusSnapshot {
   health: HealthResponse;
@@ -21,27 +31,11 @@ interface StatusSnapshot {
   checkedAt: string;
 }
 
-function StatusBadge({ status }: { status: string }) {
-  const normalized = status.toLowerCase();
-  let bg = "var(--warn-bg)";
-  let fg = "var(--warn-text)";
-
-  if (normalized === "ok" || normalized === "ready" || normalized === "enabled") {
-    bg = "var(--ok-bg)";
-    fg = "var(--ok-text)";
-  } else if (normalized === "unhealthy" || normalized === "degraded") {
-    bg = "var(--err-bg)";
-    fg = "var(--err-text)";
-  }
-
-  return (
-    <span
-      className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
-      style={{ backgroundColor: bg, color: fg }}
-    >
-      {status}
-    </span>
-  );
+function statusTone(status: string): BadgeTone {
+  const n = status.toLowerCase();
+  if (n === "ok" || n === "ready" || n === "enabled") return "positive";
+  if (n === "unhealthy" || n === "degraded") return "negative";
+  return "warning";
 }
 
 export function SystemStatusCard() {
@@ -84,148 +78,135 @@ export function SystemStatusCard() {
   }, [loadStatus]);
 
   return (
-    <section
-      className="rounded-xl border p-6"
-      style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-4" style={{ borderColor: "var(--border)" }}>
-        <div>
-          <h2 className="text-base font-semibold">Live Backend &amp; Infrastructure Telemetry</h2>
-          <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
-            Endpoint: <code className="rounded px-1.5 py-0.5" style={{ backgroundColor: "var(--surface-muted)" }}>{API_BASE_URL}</code>
-          </p>
-        </div>
-        <button
-          type="button"
+    <Panel
+      title="Live Backend & Infrastructure Telemetry"
+      subtitle={`Endpoint: ${API_BASE_URL}`}
+      action={
+        <Button
+          size="sm"
           onClick={() => void loadStatus()}
-          disabled={loading}
-          className="rounded-lg px-3.5 py-1.5 text-sm font-medium transition-opacity disabled:opacity-60 cursor-pointer"
-          style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}
+          loading={loading}
+          icon={<RefreshCw className="h-3.5 w-3.5" strokeWidth={1.75} />}
         >
-          {loading ? "Checking..." : "Refresh status"}
-        </button>
-      </div>
-
-      {loading && !snapshot && (
-        <p className="mt-5 text-sm" style={{ color: "var(--text-muted)" }}>
-          Querying /health, /ready, and /api/v1/meta...
-        </p>
-      )}
+          Refresh status
+        </Button>
+      }
+    >
+      {loading && !snapshot && <SkeletonRows count={3} />}
 
       {error && (
-        <div
-          className="mt-5 rounded-lg border p-4 text-sm"
-          style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)", borderColor: "transparent" }}
-        >
-          <p className="font-semibold">Backend unreachable ({error.code})</p>
-          <p className="mt-1">{error.message}</p>
-          {error.correlationId && (
-            <p className="mt-2 text-xs opacity-80">Correlation ID: {error.correlationId}</p>
-          )}
-        </div>
+        <ErrorBanner
+          message={`Backend unreachable (${error.code}): ${error.message}`}
+          onRetry={() => void loadStatus()}
+        />
       )}
 
       {snapshot && (
-        <div className="mt-5 space-y-5">
+        <div className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>API Liveness</span>
-                <StatusBadge status={snapshot.health.status} />
-              </div>
-              <p className="mt-2 text-sm font-semibold tabular-nums">v{snapshot.health.version}</p>
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>{snapshot.health.environment}</p>
-            </div>
-
-            <div className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>PostgreSQL</span>
-                <StatusBadge status={snapshot.readiness.dependencies.postgres.status} />
-              </div>
-              <p className="mt-2 text-sm font-semibold tabular-nums">
-                {snapshot.readiness.dependencies.postgres.latency_ms != null
+            <MetricCard
+              label="API liveness"
+              value={<span className="text-base">v{snapshot.health.version}</span>}
+              subtitle={
+                <div className="flex items-center justify-between gap-2">
+                  <span>{snapshot.health.environment}</span>
+                  <Badge tone={statusTone(snapshot.health.status)}>{snapshot.health.status}</Badge>
+                </div>
+              }
+            />
+            <MetricCard
+              label="PostgreSQL"
+              value={
+                snapshot.readiness.dependencies.postgres.latency_ms != null
                   ? `${snapshot.readiness.dependencies.postgres.latency_ms} ms`
-                  : "—"}
-              </p>
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>Authoritative ledger DB</p>
-            </div>
-
-            <div className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>Redis</span>
-                <StatusBadge status={snapshot.readiness.dependencies.redis.status} />
-              </div>
-              <p className="mt-2 text-sm font-semibold tabular-nums">
-                {snapshot.readiness.dependencies.redis.latency_ms != null
+                  : "—"
+              }
+              subtitle={
+                <div className="flex items-center justify-between gap-2">
+                  <span>Authoritative DB</span>
+                  <Badge tone={statusTone(snapshot.readiness.dependencies.postgres.status)}>
+                    {snapshot.readiness.dependencies.postgres.status}
+                  </Badge>
+                </div>
+              }
+            />
+            <MetricCard
+              label="Redis cache"
+              value={
+                snapshot.readiness.dependencies.redis.latency_ms != null
                   ? `${snapshot.readiness.dependencies.redis.latency_ms} ms`
-                  : "—"}
-              </p>
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>Cache &amp; rate limiting</p>
-            </div>
-
-            <div className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>Temporal</span>
-                <StatusBadge status={snapshot.readiness.dependencies.temporal.status} />
-              </div>
-              <p className="mt-2 text-sm font-semibold">{snapshot.meta.default_currency}</p>
-              <p className="text-xs" style={{ color: "var(--text-muted)" }}>{snapshot.meta.default_timezone}</p>
-            </div>
+                  : "—"
+              }
+              subtitle={
+                <div className="flex items-center justify-between gap-2">
+                  <span>Cache &amp; limits</span>
+                  <Badge tone={statusTone(snapshot.readiness.dependencies.redis.status)}>
+                    {snapshot.readiness.dependencies.redis.status}
+                  </Badge>
+                </div>
+              }
+            />
+            <MetricCard
+              label="Temporal workflows"
+              value={<span className="text-base">{snapshot.meta.default_currency}</span>}
+              subtitle={
+                <div className="flex items-center justify-between gap-2">
+                  <span>{snapshot.meta.default_timezone}</span>
+                  <Badge tone={statusTone(snapshot.readiness.dependencies.temporal.status)}>
+                    {snapshot.readiness.dependencies.temporal.status}
+                  </Badge>
+                </div>
+              }
+            />
           </div>
 
           {snapshot.readiness.resources && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>Backend RSS Memory</span>
-                <p className="mt-2 text-sm font-semibold tabular-nums">
-                  {snapshot.readiness.resources.rss_mb != null
+              <MetricCard
+                label="Backend RSS memory"
+                value={
+                  snapshot.readiness.resources.rss_mb != null
                     ? `${snapshot.readiness.resources.rss_mb} MB`
-                    : "—"}
-                </p>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-                  Pool: {snapshot.readiness.resources.db_pool.checkedout ?? 0} active / {snapshot.readiness.resources.db_pool.size ?? 0}
-                </p>
-              </div>
-
-              <div className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>Concurrency Slots</span>
-                <p className="mt-2 text-sm font-semibold tabular-nums">
-                  Agents {snapshot.readiness.resources.concurrency.agent_slots_available}/{snapshot.readiness.resources.concurrency.agent_slots_max}
-                </p>
-                <p className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
-                  Docs {snapshot.readiness.resources.concurrency.doc_slots_available}/{snapshot.readiness.resources.concurrency.doc_slots_max}
-                </p>
-              </div>
-
-              <div className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>Browser Heap &amp; Cache</span>
-                <p className="mt-2 text-sm font-semibold tabular-nums">
-                  {snapshot.clientPerf.jsHeapUsedMb != null
+                    : "—"
+                }
+                subtitle={`Pool: ${snapshot.readiness.resources.db_pool.checkedout ?? 0} active / ${snapshot.readiness.resources.db_pool.size ?? 0}`}
+              />
+              <MetricCard
+                label="Concurrency slots"
+                value={
+                  <span className="text-base">
+                    Agents {snapshot.readiness.resources.concurrency.agent_slots_available}/
+                    {snapshot.readiness.resources.concurrency.agent_slots_max}
+                  </span>
+                }
+                subtitle={`Docs ${snapshot.readiness.resources.concurrency.doc_slots_available}/${snapshot.readiness.resources.concurrency.doc_slots_max}`}
+              />
+              <MetricCard
+                label="Browser heap & cache"
+                value={
+                  snapshot.clientPerf.jsHeapUsedMb != null
                     ? `${snapshot.clientPerf.jsHeapUsedMb} MB`
-                    : "Unsupported"}
-                </p>
-                <p className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
-                  LRU: {snapshot.clientPerf.cache.size}/{snapshot.clientPerf.cache.maxEntries} · Long tasks: {snapshot.clientPerf.longTaskCount}
-                </p>
-              </div>
-
-              <div className="rounded-lg border p-4" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <span className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>IndexedDB Persistence</span>
-                <p className="mt-2 text-sm font-semibold tabular-nums">
-                  {snapshot.localStats.transactions} tx · {snapshot.localStats.accounts} accts
-                </p>
-                <p className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
-                  {snapshot.localStats.drafts} drafts · {snapshot.localStats.outbox} outbox
-                </p>
-              </div>
+                    : "Unsupported"
+                }
+                subtitle={`LRU: ${snapshot.clientPerf.cache.size}/${snapshot.clientPerf.cache.maxEntries} · Long tasks: ${snapshot.clientPerf.longTaskCount}`}
+              />
+              <MetricCard
+                label="IndexedDB persistence"
+                value={
+                  <span className="text-base">
+                    {snapshot.localStats.transactions} tx · {snapshot.localStats.accounts} accts
+                  </span>
+                }
+                subtitle={`${snapshot.localStats.drafts} drafts · ${snapshot.localStats.outbox} outbox`}
+              />
             </div>
           )}
 
-          <p className="text-xs tabular-nums" style={{ color: "var(--text-muted)" }}>
+          <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
             Last checked at {snapshot.checkedAt} · Phase {snapshot.meta.phase}: {snapshot.meta.phase_label}
           </p>
         </div>
       )}
-    </section>
+    </Panel>
   );
 }

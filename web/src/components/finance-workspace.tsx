@@ -22,7 +22,7 @@ import { PreferencesProvider, usePreferences } from "@/lib/preferences";
 import { useRealtimeSync } from "@/lib/realtime";
 import { financeRepository } from "@/lib/repository";
 import { AccountDrawer } from "./account-drawer";
-import { AppShell, type WorkspaceTab } from "./app-shell";
+import { ALL_NAV_ITEMS, AppShell, type WorkspaceTab } from "./app-shell";
 import { CommandPalette } from "./command-palette";
 import { DashboardView } from "./dashboard-view";
 import { GlobalAIAssistant } from "./global-ai-assistant";
@@ -243,6 +243,12 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
       .then((res) => setUnreadNotifications(res.data.unread_count))
       .catch(() => undefined);
   }, [loadAll]);
+
+  // Dynamic page-specific browser title
+  useEffect(() => {
+    const label = ALL_NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? "Dashboard";
+    document.title = `${label} — Meridian`;
+  }, [activeTab]);
 
   // Deep-link support (?tab=bills, etc.) for Push Notification clicks
   useEffect(() => {

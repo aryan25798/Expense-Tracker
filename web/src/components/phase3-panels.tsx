@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Landmark, Plus, Shield, TrendingUp } from "lucide-react";
 import {
   apiClient,
   ApiError,
@@ -9,6 +10,18 @@ import {
   type PortfolioSummaryResponse,
   type TaxSummaryResponse,
 } from "@/lib/api-client";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  ErrorBanner,
+  FormField,
+  Input,
+  MetricCard,
+  Panel,
+  Select,
+  SkeletonRows,
+} from "./ui/primitives";
 
 function fmt(amount: string, currency: string): string {
   const num = Number(amount);
@@ -20,12 +33,6 @@ function fmt(amount: string, currency: string): string {
     maximumFractionDigits: 2,
   }).format(num);
 }
-
-const inputStyle = {
-  backgroundColor: "var(--surface-muted)",
-  borderColor: "var(--border)",
-  color: "var(--text)",
-};
 
 export function InvestmentsPanel({ currency }: { currency: string }) {
   const [data, setData] = useState<PortfolioSummaryResponse | null>(null);
@@ -75,73 +82,155 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
 
   return (
     <div className="space-y-6">
-      {error && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>{error}</p>
-      )}
+      {error && <ErrorBanner message={error} onRetry={() => void load()} />}
+
       {data && (
         <div className="grid gap-4 sm:grid-cols-3">
-          {[
-            { label: "Cost Basis", val: fmt(data.total_cost_basis, currency) },
-            { label: "Current Value", val: fmt(data.total_current_value, currency) },
-            { label: "Unrealized Gain", val: fmt(data.total_unrealized_gain, currency) },
-          ].map((m) => (
-            <div key={m.label} className="rounded-xl border p-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-              <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>{m.label}</p>
-              <p className="mt-1 text-xl font-semibold tabular-nums">{m.val}</p>
-            </div>
-          ))}
+          <MetricCard label="Cost basis" value={fmt(data.total_cost_basis, currency)} />
+          <MetricCard label="Current value" value={fmt(data.total_current_value, currency)} />
+          <MetricCard
+            label="Unrealized gain"
+            value={fmt(data.total_unrealized_gain, currency)}
+            tone={Number(data.total_unrealized_gain) >= 0 ? "positive" : "negative"}
+          />
         </div>
       )}
+
       <div className="grid gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border p-5 lg:col-span-2 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Holdings</h3>
-          {data?.holdings.map((h) => (
-            <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-              <div>
-                <p className="font-semibold">{h.name}</p>
-                <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-                  {h.asset_class.replace("_", " ")} · {h.quantity} units · {h.valuation_source.replace("_", " ")}
-                </p>
-              </div>
-              <div className="text-right tabular-nums">
-                <p className="font-bold">{fmt(h.current_value, h.currency)}</p>
-                <p className="text-xs" style={{ color: Number(h.unrealized_gain) >= 0 ? "var(--ok-text)" : "var(--err-text)" }}>
-                  {fmt(h.unrealized_gain, h.currency)} ({h.unrealized_gain_pct}%)
-                </p>
-              </div>
-            </div>
-          ))}
-          {data && data.holdings.length === 0 && (
-            <p className="text-sm" style={{ color: "var(--text-muted)" }}>No holdings added yet.</p>
+        <Panel
+          title="Holdings"
+          subtitle="Valuation source clearly distinguishes manual, estimated, and market prices"
+          className="lg:col-span-2"
+          noPadding
+        >
+          {!data ? (
+            <SkeletonRows count={3} />
+          ) : data.holdings.length === 0 ? (
+            <EmptyState
+              icon={<TrendingUp className="h-4 w-4" strokeWidth={1.75} />}
+              title="No holdings added"
+              description="Add stocks, mutual funds, ETFs, deposits, or gold to track portfolio gains."
+            />
+          ) : (
+            <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+              {data?.holdings.map((h) => (
+                <li
+                  key={h.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate font-semibold" style={{ color: "var(--text)" }}>
+                        {h.name}
+                      </p>
+                      <Badge tone={h.valuation_source === "verified_market" ? "positive" : "neutral"}>
+                        {h.valuation_source.replace("_", " ")}
+                      </Badge>
+                    </div>
+                    <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                      {h.asset_class.replace("_", " ")} · {h.quantity} units
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
+                      {fmt(h.current_value, h.currency)}
+                    </p>
+                    <p
+                      className="num-tabular text-xs font-medium"
+                      style={{
+                        color: Number(h.unrealized_gain) >= 0 ? "var(--pos-text)" : "var(--neg-text)",
+                      }}
+                    >
+                      {fmt(h.unrealized_gain, h.currency)} ({h.unrealized_gain_pct}%)
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
-        <form id="create-holding-form" onSubmit={(e) => void handleCreate(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Add Holding</h3>
-          <input required placeholder="Name (e.g. Nifty 50 ETF)" value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <select value={assetClass} onChange={(e) => setAssetClass(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-            <option value="stock">Stock</option>
-            <option value="mutual_fund">Mutual Fund</option>
-            <option value="etf">ETF</option>
-            <option value="fixed_deposit">Fixed Deposit</option>
-            <option value="epf">EPF</option>
-            <option value="ppf">PPF</option>
-            <option value="nps">NPS</option>
-            <option value="gold">Gold</option>
-            <option value="real_estate">Real Estate</option>
-            <option value="other">Other</option>
-          </select>
-          <div className="grid grid-cols-2 gap-2">
-            <input required type="number" step="0.0001" min="0" placeholder="Quantity" value={qty} onChange={(e) => setQty(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-            <input required type="number" step="0.01" min="0" placeholder="Avg cost" value={avgCost} onChange={(e) => setAvgCost(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-          </div>
-          <input type="number" step="0.01" min="0" placeholder="Current price (optional)" value={currPrice} onChange={(e) => setCurrPrice(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-          <select value={source} onChange={(e) => setSource(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-            <option value="manual">Manual valuation</option>
-            <option value="estimated">Estimated</option>
-            <option value="verified_market">Verified market</option>
-          </select>
-          <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>Save Holding</button>
-        </form>
+        </Panel>
+
+        <Panel title="Add holding" subtitle="Record a new investment position">
+          <form id="create-holding-form" onSubmit={(e) => void handleCreate(e)} className="space-y-3.5">
+            <FormField label="Holding name" htmlFor="inv-name">
+              <Input
+                id="inv-name"
+                required
+                placeholder="e.g. Nifty 50 ETF"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Asset class" htmlFor="inv-class">
+              <Select id="inv-class" value={assetClass} onChange={(e) => setAssetClass(e.target.value)}>
+                <option value="stock">Stock</option>
+                <option value="mutual_fund">Mutual fund</option>
+                <option value="etf">ETF</option>
+                <option value="fixed_deposit">Fixed deposit</option>
+                <option value="epf">EPF</option>
+                <option value="ppf">PPF</option>
+                <option value="nps">NPS</option>
+                <option value="gold">Gold</option>
+                <option value="real_estate">Real estate</option>
+                <option value="other">Other</option>
+              </Select>
+            </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Quantity" htmlFor="inv-qty">
+                <Input
+                  id="inv-qty"
+                  required
+                  type="number"
+                  step="0.0001"
+                  min="0"
+                  placeholder="10"
+                  value={qty}
+                  onChange={(e) => setQty(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+              <FormField label="Avg cost" htmlFor="inv-cost">
+                <Input
+                  id="inv-cost"
+                  required
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="250"
+                  value={avgCost}
+                  onChange={(e) => setAvgCost(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+            </div>
+            <FormField label="Current price (optional)" htmlFor="inv-price">
+              <Input
+                id="inv-price"
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="Defaults to avg cost"
+                value={currPrice}
+                onChange={(e) => setCurrPrice(e.target.value)}
+                className="num-tabular"
+              />
+            </FormField>
+            <FormField label="Valuation source" htmlFor="inv-source">
+              <Select id="inv-source" value={source} onChange={(e) => setSource(e.target.value)}>
+                <option value="manual">Manual valuation</option>
+                <option value="estimated">Estimated</option>
+                <option value="verified_market">Verified market</option>
+              </Select>
+            </FormField>
+            <Button
+              type="submit"
+              className="w-full"
+              icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            >
+              Save holding
+            </Button>
+          </form>
+        </Panel>
       </div>
     </div>
   );
@@ -198,62 +287,154 @@ export function LoansPanel({ currency, onChanged }: { currency: string; onChange
 
   return (
     <div className="space-y-6">
-      {error && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>{error}</p>
-      )}
+      {error && <ErrorBanner message={error} onRetry={() => void load()} />}
+
       {data && (
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="rounded-xl border p-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-            <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>Total Loan Outstanding</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums">{fmt(data.total_outstanding, currency)}</p>
-          </div>
-          <div className="rounded-xl border p-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-            <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>Total Monthly EMI</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums">{fmt(data.total_monthly_emi, currency)}</p>
-          </div>
+          <MetricCard
+            label="Total loan outstanding"
+            value={fmt(data.total_outstanding, currency)}
+            tone={Number(data.total_outstanding) > 0 ? "negative" : "neutral"}
+          />
+          <MetricCard label="Total monthly EMI" value={fmt(data.total_monthly_emi, currency)} />
         </div>
       )}
+
       <div className="grid gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border p-5 lg:col-span-2 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Loans &amp; Liabilities</h3>
-          {data?.loans.map((loan) => (
-            <div key={loan.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-              <div>
-                <p className="font-semibold">{loan.lender} {loan.loan_name}</p>
-                <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-                  {loan.loan_type} · {loan.annual_interest_rate}% · {loan.tenure_months}m · {loan.status}
-                </p>
-              </div>
-              <div className="text-right tabular-nums">
-                <p className="font-bold">{fmt(loan.outstanding_principal, loan.currency)}</p>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>EMI {fmt(loan.emi_amount, loan.currency)}</p>
-              </div>
-            </div>
-          ))}
-          {data && data.loans.length === 0 && (
-            <p className="text-sm" style={{ color: "var(--text-muted)" }}>No loans added yet.</p>
+        <Panel
+          title="Loans & liabilities"
+          subtitle="Principal balances, rates, tenures, and EMIs"
+          className="lg:col-span-2"
+          noPadding
+        >
+          {!data ? (
+            <SkeletonRows count={3} />
+          ) : data.loans.length === 0 ? (
+            <EmptyState
+              icon={<Landmark className="h-4 w-4" strokeWidth={1.75} />}
+              title="No loans added"
+              description="Track home, vehicle, education, or personal loans and EMI schedules."
+            />
+          ) : (
+            <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+              {data?.loans.map((loan) => (
+                <li
+                  key={loan.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="truncate font-semibold" style={{ color: "var(--text)" }}>
+                        {loan.lender} {loan.loan_name}
+                      </p>
+                      <Badge>{loan.status}</Badge>
+                    </div>
+                    <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                      {loan.loan_type} · {loan.annual_interest_rate}% · {loan.tenure_months} mo
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
+                      {fmt(loan.outstanding_principal, loan.currency)}
+                    </p>
+                    <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
+                      EMI {fmt(loan.emi_amount, loan.currency)}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
-        <form onSubmit={(e) => void handleCreate(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Add Loan</h3>
-          <input required placeholder="Lender (e.g. SBI)" value={lender} onChange={(e) => setLender(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <input required placeholder="Loan name" value={loanName} onChange={(e) => setLoanName(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <select value={loanType} onChange={(e) => setLoanType(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-            <option value="home">Home</option>
-            <option value="vehicle">Vehicle</option>
-            <option value="personal">Personal</option>
-            <option value="education">Education</option>
-            <option value="gold">Gold</option>
-            <option value="other">Other</option>
-          </select>
-          <input required type="number" step="0.01" min="1" placeholder="Principal amount" value={principal} onChange={(e) => setPrincipal(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-          <div className="grid grid-cols-2 gap-2">
-            <input required type="number" step="0.01" min="0" placeholder="Rate (%)" value={rate} onChange={(e) => setRate(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-            <input required type="number" min="1" max="600" placeholder="Tenure (mo)" value={tenure} onChange={(e) => setTenure(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-          </div>
-          <input required type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>Create Loan</button>
-        </form>
+        </Panel>
+
+        <Panel title="Add loan" subtitle="Record principal, rate, and tenure">
+          <form onSubmit={(e) => void handleCreate(e)} className="space-y-3.5">
+            <FormField label="Lender" htmlFor="loan-lender">
+              <Input
+                id="loan-lender"
+                required
+                placeholder="e.g. SBI"
+                value={lender}
+                onChange={(e) => setLender(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Loan name" htmlFor="loan-name">
+              <Input
+                id="loan-name"
+                required
+                placeholder="e.g. Home loan"
+                value={loanName}
+                onChange={(e) => setLoanName(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Loan type" htmlFor="loan-type">
+              <Select id="loan-type" value={loanType} onChange={(e) => setLoanType(e.target.value)}>
+                <option value="home">Home</option>
+                <option value="vehicle">Vehicle</option>
+                <option value="personal">Personal</option>
+                <option value="education">Education</option>
+                <option value="gold">Gold</option>
+                <option value="other">Other</option>
+              </Select>
+            </FormField>
+            <FormField label="Principal amount" htmlFor="loan-principal">
+              <Input
+                id="loan-principal"
+                required
+                type="number"
+                step="0.01"
+                min="1"
+                placeholder="2500000"
+                value={principal}
+                onChange={(e) => setPrincipal(e.target.value)}
+                className="num-tabular"
+              />
+            </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Annual rate (%)" htmlFor="loan-rate">
+                <Input
+                  id="loan-rate"
+                  required
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="8.5"
+                  value={rate}
+                  onChange={(e) => setRate(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+              <FormField label="Tenure (mo)" htmlFor="loan-tenure">
+                <Input
+                  id="loan-tenure"
+                  required
+                  type="number"
+                  min="1"
+                  max="600"
+                  value={tenure}
+                  onChange={(e) => setTenure(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+            </div>
+            <FormField label="Start date" htmlFor="loan-start">
+              <Input
+                id="loan-start"
+                required
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+              />
+            </FormField>
+            <Button
+              type="submit"
+              className="w-full"
+              icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            >
+              Create loan
+            </Button>
+          </form>
+        </Panel>
       </div>
     </div>
   );
@@ -300,43 +481,88 @@ export function TaxPanel({ currency }: { currency: string }) {
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-3">
-      <div className="rounded-xl border p-5 lg:col-span-2 space-y-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-        <h3 className="text-base font-semibold">Indian Tax Summary ({fy})</h3>
-        {error && <p className="rounded-lg px-3 py-2 text-xs" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>{error}</p>}
-        {summary && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[
-              { label: "Gross Income", val: fmt(summary.gross_income, currency) },
-              { label: "Rule Version", val: summary.rule_version },
-              { label: "New Regime Tax (incl. 4% cess)", val: fmt(summary.new_regime_tax, currency) },
-              { label: "Old Regime Tax (incl. 4% cess)", val: fmt(summary.old_regime_tax, currency) },
-              { label: "Recommended Regime", val: summary.recommended_regime.toUpperCase() },
-              { label: "Net Tax Payable (after TDS)", val: fmt(summary.net_tax_payable, currency) },
-            ].map((row) => (
-              <div key={row.label} className="rounded-lg border p-3" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>{row.label}</p>
-                <p className="mt-1 font-semibold tabular-nums">{row.val}</p>
-              </div>
-            ))}
-          </div>
-        )}
+    <div className="space-y-6">
+      {error && <ErrorBanner message={error} onRetry={() => void load()} />}
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Panel
+          title={`Indian tax summary (${fy})`}
+          subtitle="Old vs New regime comparison with versioned rule engine"
+          className="lg:col-span-2"
+        >
+          {!summary ? (
+            <SkeletonRows count={3} />
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <MetricCard label="Gross income" value={fmt(summary.gross_income, currency)} />
+              <MetricCard label="Rule version" value={summary.rule_version} />
+              <MetricCard
+                label="New regime tax (incl. 4% cess)"
+                value={fmt(summary.new_regime_tax, currency)}
+              />
+              <MetricCard
+                label="Old regime tax (incl. 4% cess)"
+                value={fmt(summary.old_regime_tax, currency)}
+              />
+              <MetricCard
+                label="Recommended regime"
+                value={summary.recommended_regime}
+                tone="info"
+              />
+              <MetricCard
+                label="Net tax payable (after TDS)"
+                value={fmt(summary.net_tax_payable, currency)}
+                tone={Number(summary.net_tax_payable) > 0 ? "warning" : "positive"}
+              />
+            </div>
+          )}
+        </Panel>
+
+        <Panel title="Add tax record" subtitle={`Logged under ${fy}`}>
+          <form onSubmit={(e) => void handleAdd(e)} className="space-y-3.5">
+            <FormField label="Record type" htmlFor="tax-type">
+              <Select id="tax-type" value={recordType} onChange={(e) => setRecordType(e.target.value)}>
+                <option value="income_salary">Salary income</option>
+                <option value="deduction_80c">Deduction 80C</option>
+                <option value="deduction_80d">Deduction 80D</option>
+                <option value="deduction_nps">NPS 80CCD(1B)</option>
+                <option value="hra">HRA exemption</option>
+                <option value="tds">TDS paid</option>
+                <option value="advance_tax">Advance tax</option>
+              </Select>
+            </FormField>
+            <FormField label="Title" htmlFor="tax-title">
+              <Input
+                id="tax-title"
+                required
+                placeholder="e.g. Form 16 annual salary"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Amount" htmlFor="tax-amount">
+              <Input
+                id="tax-amount"
+                required
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="num-tabular"
+              />
+            </FormField>
+            <Button
+              type="submit"
+              className="w-full"
+              icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            >
+              Save record
+            </Button>
+          </form>
+        </Panel>
       </div>
-      <form onSubmit={(e) => void handleAdd(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-        <h3 className="text-base font-semibold">Add Tax Record</h3>
-        <select value={recordType} onChange={(e) => setRecordType(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-          <option value="income_salary">Salary Income</option>
-          <option value="deduction_80c">Deduction 80C</option>
-          <option value="deduction_80d">Deduction 80D</option>
-          <option value="deduction_nps">NPS 80CCD(1B)</option>
-          <option value="hra">HRA Exemption</option>
-          <option value="tds">TDS Paid</option>
-          <option value="advance_tax">Advance Tax</option>
-        </select>
-        <input required placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-        <input required type="number" step="0.01" min="0" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-        <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>Save Record</button>
-      </form>
     </div>
   );
 }
@@ -394,62 +620,150 @@ export function InsurancePanel({ currency }: { currency: string }) {
 
   return (
     <div className="space-y-6">
-      {error && <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "var(--err-bg)", color: "var(--err-text)" }}>{error}</p>}
+      {error && <ErrorBanner message={error} onRetry={() => void load()} />}
+
       {data && (
         <div className="grid gap-4 sm:grid-cols-3">
-          {[
-            { label: "Total Coverage", val: fmt(data.total_sum_assured, currency) },
-            { label: "Annual Premiums", val: fmt(data.total_annual_premium, currency) },
-            { label: "Renewals (60d)", val: String(data.renewals_due_60d) },
-          ].map((m) => (
-            <div key={m.label} className="rounded-xl border p-4" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-              <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>{m.label}</p>
-              <p className="mt-1 text-xl font-semibold tabular-nums">{m.val}</p>
-            </div>
-          ))}
+          <MetricCard label="Total coverage" value={fmt(data.total_sum_assured, currency)} />
+          <MetricCard label="Annual premiums" value={fmt(data.total_annual_premium, currency)} />
+          <MetricCard
+            label="Renewals (60d)"
+            value={String(data.renewals_due_60d)}
+            tone={data.renewals_due_60d > 0 ? "warning" : "neutral"}
+          />
         </div>
       )}
+
       <div className="grid gap-6 lg:grid-cols-3">
-        <div className="rounded-xl border p-5 lg:col-span-2 space-y-2" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Insurance Policies</h3>
-          {data?.policies.map((p) => (
-            <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm" style={{ backgroundColor: "var(--surface-muted)", borderColor: "var(--border)" }}>
-              <div>
-                <p className="font-semibold">{p.insurer} — {p.policy_name}</p>
-                <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
-                  {p.policy_type.replace("_", " ")} · {p.policy_number_masked} · renews {p.renewal_date}
-                </p>
-              </div>
-              <div className="text-right tabular-nums">
-                <p className="font-bold">{fmt(p.sum_assured, p.currency)}</p>
-                <p className="text-xs" style={{ color: "var(--text-muted)" }}>{fmt(p.annualized_premium, p.currency)}/yr</p>
-              </div>
-            </div>
-          ))}
-          {data && data.policies.length === 0 && (
-            <p className="text-sm" style={{ color: "var(--text-muted)" }}>No policies added yet.</p>
+        <Panel
+          title="Insurance policies"
+          subtitle="Coverage amounts, annualized premiums, and renewal dates"
+          className="lg:col-span-2"
+          noPadding
+        >
+          {!data ? (
+            <SkeletonRows count={3} />
+          ) : data.policies.length === 0 ? (
+            <EmptyState
+              icon={<Shield className="h-4 w-4" strokeWidth={1.75} />}
+              title="No policies added"
+              description="Add health, term life, motor, or home insurance policies to track renewals."
+            />
+          ) : (
+            <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+              {data?.policies.map((p) => (
+                <li
+                  key={p.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold" style={{ color: "var(--text)" }}>
+                      {p.insurer} — {p.policy_name}
+                    </p>
+                    <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                      {p.policy_type.replace("_", " ")} · {p.policy_number_masked} · Renews {p.renewal_date}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
+                      {fmt(p.sum_assured, p.currency)}
+                    </p>
+                    <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
+                      {fmt(p.annualized_premium, p.currency)}/yr
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
-        <form onSubmit={(e) => void handleCreate(e)} className="rounded-xl border p-5 space-y-3" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-          <h3 className="text-base font-semibold">Add Policy</h3>
-          <input required placeholder="Insurer" value={insurer} onChange={(e) => setInsurer(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <input required placeholder="Policy name" value={policyName} onChange={(e) => setPolicyName(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <input required placeholder="Masked number (XXXX-1234)" value={maskedNo} onChange={(e) => setMaskedNo(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <select value={policyType} onChange={(e) => setPolicyType(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle}>
-            <option value="health">Health</option>
-            <option value="term_life">Term Life</option>
-            <option value="motor">Motor</option>
-            <option value="home">Home</option>
-            <option value="travel">Travel</option>
-            <option value="other">Other</option>
-          </select>
-          <div className="grid grid-cols-2 gap-2">
-            <input required type="number" step="0.01" min="1" placeholder="Sum assured" value={sumAssured} onChange={(e) => setSumAssured(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-            <input required type="number" step="0.01" min="1" placeholder="Annual premium" value={premium} onChange={(e) => setPremium(e.target.value)} className="rounded-lg border px-3 py-2 text-sm tabular-nums" style={inputStyle} />
-          </div>
-          <input required type="date" value={renewalDate} onChange={(e) => setRenewalDate(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" style={inputStyle} />
-          <button type="submit" className="w-full rounded-lg py-2 text-sm font-semibold cursor-pointer" style={{ backgroundColor: "var(--accent)", color: "var(--accent-fg)" }}>Save Policy</button>
-        </form>
+        </Panel>
+
+        <Panel title="Add policy" subtitle="Record coverage and renewal date">
+          <form onSubmit={(e) => void handleCreate(e)} className="space-y-3.5">
+            <FormField label="Insurer" htmlFor="ins-insurer">
+              <Input
+                id="ins-insurer"
+                required
+                placeholder="e.g. HDFC Ergo"
+                value={insurer}
+                onChange={(e) => setInsurer(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Policy name" htmlFor="ins-name">
+              <Input
+                id="ins-name"
+                required
+                placeholder="e.g. Optima Secure"
+                value={policyName}
+                onChange={(e) => setPolicyName(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Masked policy number" htmlFor="ins-num">
+              <Input
+                id="ins-num"
+                required
+                placeholder="XXXX-1234"
+                value={maskedNo}
+                onChange={(e) => setMaskedNo(e.target.value)}
+                className="font-code"
+              />
+            </FormField>
+            <FormField label="Policy type" htmlFor="ins-type">
+              <Select id="ins-type" value={policyType} onChange={(e) => setPolicyType(e.target.value)}>
+                <option value="health">Health</option>
+                <option value="term_life">Term life</option>
+                <option value="motor">Motor</option>
+                <option value="home">Home</option>
+                <option value="travel">Travel</option>
+                <option value="other">Other</option>
+              </Select>
+            </FormField>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Sum assured" htmlFor="ins-sum">
+                <Input
+                  id="ins-sum"
+                  required
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  placeholder="1000000"
+                  value={sumAssured}
+                  onChange={(e) => setSumAssured(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+              <FormField label="Annual premium" htmlFor="ins-prem">
+                <Input
+                  id="ins-prem"
+                  required
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  placeholder="18000"
+                  value={premium}
+                  onChange={(e) => setPremium(e.target.value)}
+                  className="num-tabular"
+                />
+              </FormField>
+            </div>
+            <FormField label="Renewal date" htmlFor="ins-renewal">
+              <Input
+                id="ins-renewal"
+                required
+                type="date"
+                value={renewalDate}
+                onChange={(e) => setRenewalDate(e.target.value)}
+              />
+            </FormField>
+            <Button
+              type="submit"
+              className="w-full"
+              icon={<Plus className="h-3.5 w-3.5" strokeWidth={1.75} />}
+            >
+              Save policy
+            </Button>
+          </form>
+        </Panel>
       </div>
     </div>
   );

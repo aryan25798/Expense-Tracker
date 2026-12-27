@@ -1,15 +1,22 @@
 {
   "expo": {
-    "name": "Personal Finance Command Center",
+    "name": "Meridian",
     "slug": "pfcc-mobile",
     "version": "0.1.0",
     "orientation": "portrait",
     "scheme": "pfcc",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0b1f3a"
+    },
     "android": {
       "package": "com.pfcc.app",
       "adaptiveIcon": {
-        "backgroundColor": "#101110"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0b1f3a"
       }
     }
   }

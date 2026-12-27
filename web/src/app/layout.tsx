@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -15,9 +15,28 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Meridian — Personal Finance",
+  title: {
+    default: "Meridian — Personal Finance Command Center",
+    template: "%s — Meridian",
+  },
   description:
-    "Precision-engineered personal wealth management with double-entry accounting and local-first sync.",
+    "Institutional-grade personal wealth management with double-entry accounting and local-first sync.",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "32x32", type: "image/x-icon" },
+    ],
+    shortcut: "/favicon.ico",
+    apple: "/apple-icon.png",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#0b1f3a" },
+    { media: "(prefers-color-scheme: dark)", color: "#080d18" },
+  ],
 };
 
 export default function RootLayout({

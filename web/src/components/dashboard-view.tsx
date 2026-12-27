@@ -208,7 +208,7 @@ export function DashboardView({
 
       {/* Hero Net Worth */}
       <section
-        className="rounded-2xl border p-6"
+        className="rounded-2xl border p-5 sm:p-6"
         style={{
           backgroundColor: "var(--surface)",
           borderColor: "var(--border)",

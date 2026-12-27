@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AppState,
   type AppStateStatus,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
+  RefreshControl,
   SafeAreaView,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
   TextInput,
+  useColorScheme,
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
@@ -38,9 +43,32 @@ import {
 } from "./lib/api-client";
 import { subscribeMobileRealtimeSync, type MobileRealtimeStatus } from "./sync/realtime";
 import { enqueueOfflineTransaction, runSyncCycle } from "./sync/sync-engine";
-import { colors, radii, spacing } from "./theme/tokens";
+import { getThemeColors, radii, spacing, type ThemeColors } from "./theme/tokens";
+
+type MobileTab = "home" | "ledger" | "add" | "accounts" | "more";
+type TxFilter = "all" | "pending" | "synced";
+type EntryType = "expense" | "income" | "transfer";
+
+const BRAND_ICON = require("../assets/icon.png");
+
+function formatCurrency(val: number, currency = "INR"): string {
+  try {
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 2,
+    }).format(val);
+  } catch {
+    return `${val.toFixed(2)} ${currency}`;
+  }
+}
 
 export default function App() {
+  const scheme = useColorScheme();
+  const c = getThemeColors(scheme);
+  const styles = useMemo(() => makeStyles(c), [c]);
+
+  const [tab, setTab] = useState<MobileTab>("home");
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [conflictCount, setConflictCount] = useState(0);
@@ -52,13 +80,19 @@ export default function App() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [realtimeStatus, setRealtimeStatus] = useState<MobileRealtimeStatus>("disabled");
   const [appIsActive, setAppIsActive] = useState(AppState.currentState === "active");
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [txFilter, setTxFilter] = useState<TxFilter>("all");
+  const [txSearch, setTxSearch] = useState("");
+
+  const [entryType, setEntryType] = useState<EntryType>("expense");
   const [expenseDesc, setExpenseDesc] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const refreshLocal = useCallback(async () => {
     const init = await initializeLocalDatabase();
@@ -119,9 +153,47 @@ export default function App() {
     });
   }, [db, accessToken, appIsActive, refreshLocal]);
 
+  const handleSyncNow = useCallback(async () => {
+    if (!db || !accessToken) {
+      setError("Sign in first to synchronize with the server.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await runSyncCycle(db, {
+        baseUrl: DEFAULT_API_BASE_URL,
+        accessToken,
+      });
+      await pruneLocalTransactions(db);
+      setStatusMessage(
+        `Sync complete: ${result.acked} confirmed, ${result.conflicts} conflicts, ${result.pulledTransactions} updated.`,
+      );
+      await refreshLocal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sync failed.");
+    } finally {
+      setBusy(false);
+    }
+  }, [db, accessToken, refreshLocal]);
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      if (accessToken && db) {
+        await handleSyncNow();
+      } else {
+        await refreshLocal();
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [accessToken, db, handleSyncNow, refreshLocal]);
+
   async function handleLogin() {
     setBusy(true);
     setError(null);
+    setStatusMessage(null);
     try {
       const tokens = await loginMobile(DEFAULT_API_BASE_URL, email.trim(), password);
       await saveSecureSession({
@@ -132,6 +204,12 @@ export default function App() {
       setAccessToken(tokens.access_token);
       setPassword("");
       setStatusMessage(`Signed in as ${tokens.user.display_name}`);
+      if (db) {
+        void runSyncCycle(db, { baseUrl: DEFAULT_API_BASE_URL, accessToken: tokens.access_token })
+          .then(() => pruneLocalTransactions(db))
+          .then(() => refreshLocal())
+          .catch(() => undefined);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Sign-in failed.");
     } finally {
@@ -139,46 +217,44 @@ export default function App() {
     }
   }
 
-  async function handleSync() {
-    if (!db || !accessToken) {
-      setError("Sign in first to sync local outbox with the backend.");
+  async function handleOfflineEntry() {
+    if (!db) return;
+    const amountNum = Number(expenseAmount);
+    if (!expenseDesc.trim() || !Number.isFinite(amountNum) || amountNum <= 0) {
+      setError("Enter a valid description and positive amount.");
       return;
     }
-    setBusy(true);
     setError(null);
-    try {
-      const res = await runSyncCycle(db, { baseUrl: DEFAULT_API_BASE_URL, accessToken });
-      setStatusMessage(
-        `Synced: ${res.acked} acked, ${res.conflicts} conflicts, ${res.pulledAccounts} accounts.`,
-      );
-      await refreshLocal();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Sync failed; outbox preserved.");
-    } finally {
-      setBusy(false);
-    }
-  }
+    const defaultSource =
+      accounts.find((a) => a.account_type === "asset")?.id ?? accounts[0]?.id ?? "local-asset";
+    const defaultDest =
+      entryType === "expense"
+        ? accounts.find((a) => a.account_type === "expense")?.id ?? "local-expense"
+        : entryType === "income"
+          ? accounts.find((a) => a.account_type === "income")?.id ?? "local-income"
+          : accounts.find((a) => a.account_type === "asset" && a.id !== defaultSource)?.id ??
+            defaultSource;
 
-  async function handleOfflineExpense() {
-    if (!db || !expenseDesc.trim() || !expenseAmount.trim()) return;
-    const asset = accounts.find((a) => a.account_type === "asset");
-    const expense = accounts.find((a) => a.account_type === "expense");
-    if (!asset || !expense) {
-      setError("Sync once to cache your accounts before offline entry.");
-      return;
-    }
     await enqueueOfflineTransaction(db, {
-      txType: "expense",
-      amount: expenseAmount.trim(),
-      currency: asset.currency,
-      sourceAccountId: asset.id,
-      destinationAccountId: expense.id,
+      txType: entryType,
+      amount: amountNum.toFixed(2),
+      currency: "INR",
+      sourceAccountId: defaultSource,
+      destinationAccountId: defaultDest,
       description: expenseDesc.trim(),
     });
     setExpenseDesc("");
     setExpenseAmount("");
-    setStatusMessage("Saved offline to SQLite outbox.");
+    setStatusMessage("Queued safely in local SQLite outbox.");
     await refreshLocal();
+    setTab("ledger");
+  }
+
+  async function toggleBiometric(val: boolean) {
+    setBiometricEnabled(val);
+    if (db) {
+      await setMeta(db, "biometric_lock", val ? "true" : "false");
+    }
   }
 
   async function handleSignOut() {
@@ -187,153 +263,678 @@ export default function App() {
     if (db) {
       await wipeAllUserData(db);
     }
-    setStatusMessage("Signed out and local device cache cleared.");
+    setStatusMessage("Signed out and cleared local cached data.");
+    setTab("home");
     await refreshLocal();
   }
 
-  async function toggleBiometric(next: boolean) {
-    setBiometricEnabled(next);
-    if (db) await setMeta(db, "biometric_lock", next ? "true" : "false");
+  const totalAssets = useMemo(
+    () =>
+      accounts
+        .filter((a) => a.account_type === "asset")
+        .reduce((acc, a) => acc + (Number(a.balance) || 0), 0),
+    [accounts],
+  );
+  const totalLiabilities = useMemo(
+    () =>
+      accounts
+        .filter((a) => a.account_type === "liability")
+        .reduce((acc, a) => acc + (Number(a.balance) || 0), 0),
+    [accounts],
+  );
+  const netWorth = totalAssets - totalLiabilities;
+
+  const filteredTransactions = useMemo(() => {
+    const q = txSearch.trim().toLowerCase();
+    return transactions.filter((tx) => {
+      if (txFilter === "pending" && tx.sync_state === "synced") return false;
+      if (txFilter === "synced" && tx.sync_state !== "synced") return false;
+      if (q && !tx.description.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [transactions, txFilter, txSearch]);
+
+  const syncLabel =
+    realtimeStatus === "connected"
+      ? "Synced live"
+      : pendingCount > 0
+        ? `${pendingCount} pending`
+        : conflictCount > 0
+          ? `${conflictCount} conflict`
+          : health
+            ? "Online"
+            : "Offline";
+
+  const renderFeedback = () => (
+    <>
+      {error && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText}>{error}</Text>
+        </View>
+      )}
+      {statusMessage && (
+        <View style={styles.okBanner}>
+          <Text style={styles.okText}>{statusMessage}</Text>
+        </View>
+      )}
+    </>
+  );
+
+  // Branded Auth Screen when signed out and no local queued work
+  if (!accessToken && accounts.length === 0 && transactions.length === 0) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <StatusBar style={scheme === "dark" ? "light" : "dark"} />
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+        >
+          <ScrollView contentContainerStyle={styles.authContent} keyboardShouldPersistTaps="handled">
+            <View style={styles.brandRow}>
+              <Image source={BRAND_ICON} style={styles.authLogo} accessibilityLabel="Meridian logo" />
+              <View>
+                <Text style={styles.authBrandTitle}>Meridian</Text>
+                <Text style={styles.mutedText}>Personal Finance Command Center</Text>
+              </View>
+            </View>
+
+            <View style={styles.heroBanner}>
+              <Text style={styles.heroEyebrow}>Institutional wealth ledger</Text>
+              <Text style={styles.heroHeading}>Your accounts, cash flow, and goals in sync.</Text>
+              <Text style={styles.heroSub}>
+                Offline-ready SQLite persistence with balanced double-entry accounting.
+              </Text>
+            </View>
+
+            {renderFeedback()}
+
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Sign in to Meridian</Text>
+              <Text style={styles.label}>Email address</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="you@example.com"
+                placeholderTextColor={c.textMuted}
+                autoCapitalize="none"
+                keyboardType="email-address"
+                value={email}
+                onChangeText={setEmail}
+              />
+              <Text style={styles.label}>Password</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Enter your password"
+                placeholderTextColor={c.textMuted}
+                secureTextEntry
+                value={password}
+                onChangeText={setPassword}
+              />
+              <Pressable
+                style={[styles.primaryBtn, busy && { opacity: 0.6 }]}
+                onPress={() => void handleLogin()}
+                disabled={busy}
+                accessibilityRole="button"
+              >
+                <Text style={styles.primaryBtnText}>{busy ? "Signing in…" : "Sign in"}</Text>
+              </Pressable>
+            </View>
+
+            <Text style={styles.footerCaption}>
+              API: {health ? `Connected (v${health.version})` : "Offline mode"}
+            </Text>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    );
   }
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar style="light" />
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.eyebrow}>PHASE 8 · OFFLINE-FIRST ANDROID</Text>
-        <Text style={styles.title}>Personal Finance Command Center</Text>
+      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
 
-        {error && <Text style={styles.errorText}>{error}</Text>}
-        {statusMessage && <Text style={styles.okText}>{statusMessage}</Text>}
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Sync Status</Text>
-          <Text style={styles.valueText}>
-            Outbox: {pendingCount} pending · {conflictCount} conflicts
-          </Text>
-          <Text style={styles.mutedText}>
-            API: {health ? `${health.status.toUpperCase()} v${health.version}` : "Offline"} ·
-            Realtime: {realtimeStatus}
-          </Text>
-          <View style={styles.rowBetween}>
-            <Text style={styles.mutedText}>Biometric app lock</Text>
-            <Switch value={biometricEnabled} onValueChange={(v) => void toggleBiometric(v)} />
+      {/* Top App Bar */}
+      <View style={styles.topBar}>
+        <View style={styles.brandRowSmall}>
+          <Image source={BRAND_ICON} style={styles.topLogo} accessibilityLabel="Meridian logo" />
+          <View>
+            <Text style={styles.topTitle}>Meridian</Text>
+            <Text style={styles.topSubtitle}>
+              {tab === "home"
+                ? "Overview"
+                : tab === "ledger"
+                  ? "Transactions"
+                  : tab === "add"
+                    ? "Quick Entry"
+                    : tab === "accounts"
+                      ? "Accounts"
+                      : "Settings & Sync"}
+            </Text>
           </View>
-          <Pressable style={styles.button} onPress={() => void handleSync()} disabled={busy}>
-            <Text style={styles.buttonText}>{busy ? "Working..." : "Sync Now"}</Text>
-          </Pressable>
-          {accessToken && (
-            <Pressable
-              style={[styles.button, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderStrong, borderWidth: 1 }]}
-              onPress={() => void handleSignOut()}
-            >
-              <Text style={[styles.buttonText, { color: colors.text }]}>Sign Out & Wipe Local Cache</Text>
-            </Pressable>
+        </View>
+        <View style={styles.syncPill}>
+          <View
+            style={[
+              styles.syncDot,
+              {
+                backgroundColor:
+                  pendingCount > 0 || conflictCount > 0
+                    ? c.warningText
+                    : health
+                      ? c.positiveText
+                      : c.negativeText,
+              },
+            ]}
+          />
+          <Text style={styles.syncPillText}>{syncLabel}</Text>
+        </View>
+      </View>
+
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      >
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={c.accent} />
+          }
+        >
+          {renderFeedback()}
+
+          {/* HOME TAB */}
+          {tab === "home" && (
+            <>
+              <View style={styles.navyHero}>
+                <Text style={styles.navyEyebrow}>Net worth (INR)</Text>
+                <Text style={styles.navyValue}>{formatCurrency(netWorth)}</Text>
+                <View style={styles.navyDivider} />
+                <View style={styles.navyMetricsRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.navyMetricLabel}>Total assets</Text>
+                    <Text style={[styles.navyMetricValue, { color: "#6ee7b7" }]}>
+                      {formatCurrency(totalAssets)}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.navyMetricLabel}>Total liabilities</Text>
+                    <Text style={[styles.navyMetricValue, { color: "#fca5a5" }]}>
+                      {formatCurrency(totalLiabilities)}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.statGrid}>
+                <View style={styles.statTile}>
+                  <Text style={styles.statLabel}>Cached accounts</Text>
+                  <Text style={styles.statValue}>{accounts.length}</Text>
+                </View>
+                <View style={styles.statTile}>
+                  <Text style={styles.statLabel}>Pending sync</Text>
+                  <Text style={styles.statValue}>{pendingCount}</Text>
+                </View>
+              </View>
+
+              <View style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionTitle}>Recent transactions</Text>
+                  <Pressable onPress={() => setTab("ledger")}>
+                    <Text style={styles.linkText}>View all</Text>
+                  </Pressable>
+                </View>
+                {transactions.length === 0 ? (
+                  <Text style={styles.mutedText}>No cached transactions yet. Pull to refresh or add one.</Text>
+                ) : (
+                  transactions.slice(0, 5).map((tx) => (
+                    <View key={tx.local_id} style={styles.listRow}>
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={styles.rowTitle} numberOfLines={1}>
+                          {tx.description}
+                        </Text>
+                        <Text style={styles.rowSub}>
+                          {tx.tx_type} · {tx.sync_state}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.rowAmount,
+                          {
+                            color:
+                              tx.tx_type === "income"
+                                ? c.positiveText
+                                : tx.tx_type === "expense"
+                                  ? c.negativeText
+                                  : c.text,
+                          },
+                        ]}
+                      >
+                        {formatCurrency(Number(tx.amount) || 0, tx.currency)}
+                      </Text>
+                    </View>
+                  ))
+                )}
+              </View>
+            </>
           )}
-        </View>
 
-        {!accessToken && (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Sign In</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Email"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              value={email}
-              onChangeText={setEmail}
-            />
-            <TextInput
-              style={styles.input}
-              placeholder="Password"
-              placeholderTextColor={colors.textMuted}
-              secureTextEntry
-              value={password}
-              onChangeText={setPassword}
-            />
-            <Pressable style={styles.button} onPress={() => void handleLogin()} disabled={busy}>
-              <Text style={styles.buttonText}>Sign In</Text>
-            </Pressable>
-          </View>
-        )}
+          {/* LEDGER TAB */}
+          {tab === "ledger" && (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder="Search cached transactions…"
+                placeholderTextColor={c.textMuted}
+                value={txSearch}
+                onChangeText={setTxSearch}
+              />
+              <View style={styles.filterRow}>
+                {(["all", "pending", "synced"] as TxFilter[]).map((f) => (
+                  <Pressable
+                    key={f}
+                    style={[
+                      styles.filterChip,
+                      txFilter === f && { backgroundColor: c.accent, borderColor: c.accent },
+                    ]}
+                    onPress={() => setTxFilter(f)}
+                  >
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        txFilter === f && { color: c.accentFg },
+                      ]}
+                    >
+                      {f === "all" ? "All" : f === "pending" ? "Pending" : "Synced"}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Quick Offline Expense</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Description"
-            placeholderTextColor={colors.textMuted}
-            value={expenseDesc}
-            onChangeText={setExpenseDesc}
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="Amount"
-            placeholderTextColor={colors.textMuted}
-            keyboardType="decimal-pad"
-            value={expenseAmount}
-            onChangeText={setExpenseAmount}
-          />
-          <Pressable style={styles.button} onPress={() => void handleOfflineExpense()}>
-            <Text style={styles.buttonText}>Queue Offline</Text>
-          </Pressable>
-        </View>
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>
+                  Transactions ({filteredTransactions.length})
+                </Text>
+                {filteredTransactions.length === 0 ? (
+                  <Text style={styles.mutedText}>No matching transactions.</Text>
+                ) : (
+                  filteredTransactions.map((tx) => (
+                    <View key={tx.local_id} style={styles.listRow}>
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={styles.rowTitle} numberOfLines={1}>
+                          {tx.description}
+                        </Text>
+                        <Text style={styles.rowSub}>
+                          {tx.tx_type} · {tx.sync_state} · {tx.occurred_at.slice(0, 10)}
+                        </Text>
+                      </View>
+                      <Text style={styles.rowAmount}>
+                        {formatCurrency(Number(tx.amount) || 0, tx.currency)}
+                      </Text>
+                    </View>
+                  ))
+                )}
+              </View>
+            </>
+          )}
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Cached Transactions ({transactions.length})</Text>
-          {transactions.slice(0, 10).map((tx) => (
-            <View key={tx.local_id} style={styles.rowBetween}>
+          {/* ADD TAB */}
+          {tab === "add" && (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Quick offline-ready entry</Text>
               <Text style={styles.mutedText}>
-                {tx.description} ({tx.sync_state})
+                Saved immediately to SQLite and synchronized automatically when online.
               </Text>
-              <Text style={styles.valueText}>
-                {tx.amount} {tx.currency}
-              </Text>
+              <View style={styles.filterRow}>
+                {(["expense", "income", "transfer"] as EntryType[]).map((t) => (
+                  <Pressable
+                    key={t}
+                    style={[
+                      styles.filterChip,
+                      { flex: 1, alignItems: "center" },
+                      entryType === t && { backgroundColor: c.accent, borderColor: c.accent },
+                    ]}
+                    onPress={() => setEntryType(t)}
+                  >
+                    <Text
+                      style={[
+                        styles.filterChipText,
+                        entryType === t && { color: c.accentFg },
+                      ]}
+                    >
+                      {t.charAt(0).toUpperCase() + t.slice(1)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={styles.label}>Description</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="e.g. Grocery run or salary"
+                placeholderTextColor={c.textMuted}
+                value={expenseDesc}
+                onChangeText={setExpenseDesc}
+              />
+              <Text style={styles.label}>Amount (INR)</Text>
+              <TextInput
+                style={[styles.input, { fontVariant: ["tabular-nums"] }]}
+                placeholder="0.00"
+                placeholderTextColor={c.textMuted}
+                keyboardType="decimal-pad"
+                value={expenseAmount}
+                onChangeText={setExpenseAmount}
+              />
+              <Pressable
+                style={styles.primaryBtn}
+                onPress={() => void handleOfflineEntry()}
+                accessibilityRole="button"
+              >
+                <Text style={styles.primaryBtnText}>Save entry to outbox</Text>
+              </Pressable>
             </View>
-          ))}
-          {transactions.length === 0 && (
-            <Text style={styles.mutedText}>No cached transactions yet.</Text>
           )}
-        </View>
-      </ScrollView>
+
+          {/* ACCOUNTS TAB */}
+          {tab === "accounts" && (
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Synced accounts ({accounts.length})</Text>
+              {accounts.length === 0 ? (
+                <Text style={styles.mutedText}>No synced accounts yet. Sync from the More tab.</Text>
+              ) : (
+                accounts.map((acc) => (
+                  <View key={acc.id} style={styles.listRow}>
+                    <View style={{ flex: 1, paddingRight: 10 }}>
+                      <Text style={styles.rowTitle}>{acc.name}</Text>
+                      <Text style={styles.rowSub}>
+                        {acc.account_type} · {acc.subtype}
+                      </Text>
+                    </View>
+                    <Text style={styles.rowAmount}>
+                      {formatCurrency(Number(acc.balance) || 0, acc.currency)}
+                    </Text>
+                  </View>
+                ))
+              )}
+            </View>
+          )}
+
+          {/* MORE TAB */}
+          {tab === "more" && (
+            <>
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Synchronization</Text>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.mutedText}>Backend status</Text>
+                  <Text style={styles.rowTitle}>
+                    {health ? `${health.status} (v${health.version})` : "Offline"}
+                  </Text>
+                </View>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.mutedText}>Realtime updates</Text>
+                  <Text style={styles.rowTitle}>{realtimeStatus}</Text>
+                </View>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.mutedText}>Pending / conflicts</Text>
+                  <Text style={styles.rowAmount}>
+                    {pendingCount} / {conflictCount}
+                  </Text>
+                </View>
+                <Pressable
+                  style={[styles.primaryBtn, busy && { opacity: 0.6 }]}
+                  onPress={() => void handleSyncNow()}
+                  disabled={busy}
+                >
+                  <Text style={styles.primaryBtnText}>{busy ? "Syncing…" : "Sync now"}</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.card}>
+                <Text style={styles.sectionTitle}>Security</Text>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.mutedText}>Biometric lock preference</Text>
+                  <Switch
+                    value={biometricEnabled}
+                    onValueChange={(v) => void toggleBiometric(v)}
+                    trackColor={{ false: c.borderStrong, true: c.accent }}
+                  />
+                </View>
+                {accessToken && (
+                  <Pressable
+                    style={styles.secondaryBtn}
+                    onPress={() => void handleSignOut()}
+                  >
+                    <Text style={styles.secondaryBtnText}>Sign out &amp; wipe local cache</Text>
+                  </Pressable>
+                )}
+              </View>
+            </>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* Bottom Tab Navigation (>=44dp touch targets) */}
+      <View style={styles.tabBar}>
+        {(
+          [
+            { id: "home", label: "Home" },
+            { id: "ledger", label: "Ledger" },
+            { id: "add", label: "+ Add" },
+            { id: "accounts", label: "Accounts" },
+            { id: "more", label: "More" },
+          ] as Array<{ id: MobileTab; label: string }>
+        ).map((item) => {
+          const active = tab === item.id;
+          return (
+            <Pressable
+              key={item.id}
+              style={styles.tabItem}
+              onPress={() => setTab(item.id)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+            >
+              {active && <View style={styles.tabIndicator} />}
+              <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+                {item.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.bg },
-  content: { padding: spacing.xl, gap: 14 },
-  eyebrow: { color: colors.accent, fontSize: 12, fontWeight: "500" },
-  title: { color: colors.text, fontSize: 22, fontWeight: "600", letterSpacing: -0.4, marginBottom: 4 },
-  card: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radii.lg,
-    padding: 14,
-    gap: spacing.sm,
-  },
-  cardTitle: { color: colors.textSecondary, fontSize: 13, fontWeight: "600" },
-  valueText: { color: colors.text, fontSize: 14, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  mutedText: { color: colors.textMuted, fontSize: 13 },
-  errorText: { color: colors.negativeText, fontSize: 13 },
-  okText: { color: colors.positiveText, fontSize: 13 },
-  rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  input: {
-    backgroundColor: colors.surfaceSubtle,
-    borderColor: colors.borderStrong,
-    borderWidth: 1,
-    borderRadius: radii.md,
-    color: colors.text,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    fontSize: 14,
-  },
-  button: {
-    backgroundColor: colors.accent,
-    borderRadius: radii.md,
-    paddingVertical: spacing.md,
-    alignItems: "center",
-  },
-  buttonText: { color: colors.accentFg, fontSize: 14, fontWeight: "600" },
-});
+function makeStyles(c: ThemeColors) {
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: c.bg },
+    authContent: { padding: spacing.xl, gap: 16, paddingBottom: 40 },
+    content: { padding: spacing.lg, gap: 14, paddingBottom: 28 },
+    brandRow: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 8 },
+    brandRowSmall: { flexDirection: "row", alignItems: "center", gap: 10 },
+    authLogo: { width: 44, height: 44, borderRadius: 10 },
+    topLogo: { width: 30, height: 30, borderRadius: 8 },
+    authBrandTitle: { color: c.text, fontSize: 20, fontWeight: "700", letterSpacing: -0.4 },
+    heroBanner: {
+      backgroundColor: c.navy,
+      borderRadius: radii.xl,
+      padding: 20,
+      gap: 6,
+    },
+    heroEyebrow: { color: "#60a5fa", fontSize: 12, fontWeight: "600" },
+    heroHeading: { color: "#f8fafc", fontSize: 22, fontWeight: "600", lineHeight: 28, letterSpacing: -0.4 },
+    heroSub: { color: "#cbd5e1", fontSize: 13, lineHeight: 19 },
+    topBar: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: spacing.lg,
+      paddingVertical: 12,
+      backgroundColor: c.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: c.border,
+    },
+    topTitle: { color: c.text, fontSize: 15, fontWeight: "600", letterSpacing: -0.2 },
+    topSubtitle: { color: c.textMuted, fontSize: 11, fontWeight: "500" },
+    syncPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      backgroundColor: c.surfaceSubtle,
+      borderRadius: radii.pill,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    syncDot: { width: 7, height: 7, borderRadius: 4 },
+    syncPillText: { color: c.textSecondary, fontSize: 11, fontWeight: "600" },
+    navyHero: {
+      backgroundColor: c.navy,
+      borderRadius: radii.xl,
+      padding: 20,
+    },
+    navyEyebrow: { color: c.navyMuted, fontSize: 12, fontWeight: "500" },
+    navyValue: {
+      color: c.navyText,
+      fontSize: 30,
+      fontWeight: "600",
+      letterSpacing: -0.6,
+      fontVariant: ["tabular-nums"],
+      marginTop: 4,
+    },
+    navyDivider: {
+      height: 1,
+      backgroundColor: "rgba(148, 163, 184, 0.22)",
+      marginVertical: 14,
+    },
+    navyMetricsRow: { flexDirection: "row", gap: 16 },
+    navyMetricLabel: { color: c.navyMuted, fontSize: 11, fontWeight: "500" },
+    navyMetricValue: {
+      fontSize: 15,
+      fontWeight: "600",
+      fontVariant: ["tabular-nums"],
+      marginTop: 2,
+    },
+    statGrid: { flexDirection: "row", gap: 12 },
+    statTile: {
+      flex: 1,
+      backgroundColor: c.surface,
+      borderColor: c.border,
+      borderWidth: 1,
+      borderRadius: radii.lg,
+      padding: 14,
+    },
+    statLabel: { color: c.textMuted, fontSize: 12, fontWeight: "500" },
+    statValue: {
+      color: c.text,
+      fontSize: 20,
+      fontWeight: "600",
+      fontVariant: ["tabular-nums"],
+      marginTop: 4,
+    },
+    card: {
+      backgroundColor: c.surface,
+      borderColor: c.border,
+      borderWidth: 1,
+      borderRadius: radii.lg,
+      padding: 16,
+      gap: 10,
+    },
+    sectionTitle: { color: c.text, fontSize: 15, fontWeight: "600", letterSpacing: -0.2 },
+    label: { color: c.textSecondary, fontSize: 12, fontWeight: "500", marginTop: 2 },
+    mutedText: { color: c.textMuted, fontSize: 13, lineHeight: 18 },
+    linkText: { color: c.accent, fontSize: 12, fontWeight: "600" },
+    listRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      paddingVertical: 10,
+      borderTopWidth: 1,
+      borderTopColor: c.border,
+    },
+    rowBetween: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    rowTitle: { color: c.text, fontSize: 14, fontWeight: "500" },
+    rowSub: { color: c.textMuted, fontSize: 12, marginTop: 2 },
+    rowAmount: { color: c.text, fontSize: 14, fontWeight: "600", fontVariant: ["tabular-nums"] },
+    filterRow: { flexDirection: "row", gap: 8 },
+    filterChip: {
+      borderWidth: 1,
+      borderColor: c.borderStrong,
+      backgroundColor: c.surface,
+      borderRadius: radii.md,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      minHeight: 40,
+      justifyContent: "center",
+    },
+    filterChipText: { color: c.textSecondary, fontSize: 13, fontWeight: "500" },
+    input: {
+      backgroundColor: c.surfaceSubtle,
+      borderColor: c.borderStrong,
+      borderWidth: 1,
+      borderRadius: radii.md,
+      color: c.text,
+      paddingHorizontal: 12,
+      paddingVertical: 11,
+      fontSize: 15,
+      minHeight: 46,
+    },
+    primaryBtn: {
+      backgroundColor: c.accent,
+      borderRadius: radii.md,
+      paddingVertical: 13,
+      minHeight: 46,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: 4,
+    },
+    primaryBtnText: { color: c.accentFg, fontSize: 14, fontWeight: "600" },
+    secondaryBtn: {
+      backgroundColor: c.surfaceSubtle,
+      borderColor: c.borderStrong,
+      borderWidth: 1,
+      borderRadius: radii.md,
+      paddingVertical: 12,
+      minHeight: 44,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    secondaryBtnText: { color: c.negativeText, fontSize: 14, fontWeight: "600" },
+    errorBanner: {
+      backgroundColor: c.negativeBg,
+      borderRadius: radii.md,
+      padding: 12,
+    },
+    errorText: { color: c.negativeText, fontSize: 13, fontWeight: "500" },
+    okBanner: {
+      backgroundColor: c.positiveBg,
+      borderRadius: radii.md,
+      padding: 12,
+    },
+    okText: { color: c.positiveText, fontSize: 13, fontWeight: "500" },
+    footerCaption: { color: c.textMuted, fontSize: 12, textAlign: "center" },
+    tabBar: {
+      flexDirection: "row",
+      backgroundColor: c.surface,
+      borderTopWidth: 1,
+      borderTopColor: c.border,
+      paddingBottom: Platform.OS === "ios" ? 16 : 6,
+      paddingTop: 4,
+      minHeight: 60,
+    },
+    tabItem: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      minHeight: 48,
+      position: "relative",
+    },
+    tabIndicator: {
+      position: "absolute",
+      top: -4,
+      width: 28,
+      height: 3,
+      borderRadius: 2,
+      backgroundColor: c.accent,
+    },
+    tabLabel: { color: c.textMuted, fontSize: 12, fontWeight: "500" },
+    tabLabelActive: { color: c.accent, fontWeight: "600" },
+  });
+}
