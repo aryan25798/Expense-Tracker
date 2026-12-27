@@ -89,6 +89,8 @@ export default function App() {
   const [entryType, setEntryType] = useState<EntryType>("expense");
   const [expenseDesc, setExpenseDesc] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
+  const [selectedSourceId, setSelectedSourceId] = useState<string>("");
+  const [selectedDestId, setSelectedDestId] = useState<string>("");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -226,14 +228,18 @@ export default function App() {
     }
     setError(null);
     const defaultSource =
-      accounts.find((a) => a.account_type === "asset")?.id ?? accounts[0]?.id ?? "local-asset";
+      selectedSourceId ||
+      accounts.find((a) => a.account_type === "asset")?.id ||
+      accounts[0]?.id ||
+      "local-asset";
     const defaultDest =
-      entryType === "expense"
+      selectedDestId ||
+      (entryType === "expense"
         ? accounts.find((a) => a.account_type === "expense")?.id ?? "local-expense"
         : entryType === "income"
           ? accounts.find((a) => a.account_type === "income")?.id ?? "local-income"
           : accounts.find((a) => a.account_type === "asset" && a.id !== defaultSource)?.id ??
-            defaultSource;
+            defaultSource);
 
     await enqueueOfflineTransaction(db, {
       txType: entryType,
@@ -623,6 +629,64 @@ export default function App() {
                 value={expenseAmount}
                 onChangeText={setExpenseAmount}
               />
+              {accounts.length > 0 && (
+                <>
+                  <Text style={styles.label}>Source account</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+                  >
+                    {accounts.map((acc) => {
+                      const active = (selectedSourceId || accounts.find((a) => a.account_type === "asset")?.id || accounts[0]?.id) === acc.id;
+                      return (
+                        <Pressable
+                          key={`src-${acc.id}`}
+                          style={[
+                            styles.filterChip,
+                            active && { backgroundColor: c.accent, borderColor: c.accent },
+                          ]}
+                          onPress={() => setSelectedSourceId(acc.id)}
+                        >
+                          <Text style={[styles.filterChipText, active && { color: c.accentFg }]}>
+                            {acc.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                  <Text style={styles.label}>Destination account</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+                  >
+                    {accounts.map((acc) => {
+                      const fallbackDest =
+                        entryType === "expense"
+                          ? accounts.find((a) => a.account_type === "expense")?.id
+                          : entryType === "income"
+                            ? accounts.find((a) => a.account_type === "income")?.id
+                            : accounts.find((a) => a.account_type === "asset" && a.id !== selectedSourceId)?.id;
+                      const active = (selectedDestId || fallbackDest) === acc.id;
+                      return (
+                        <Pressable
+                          key={`dst-${acc.id}`}
+                          style={[
+                            styles.filterChip,
+                            active && { backgroundColor: c.accent, borderColor: c.accent },
+                          ]}
+                          onPress={() => setSelectedDestId(acc.id)}
+                        >
+                          <Text style={[styles.filterChipText, active && { color: c.accentFg }]}>
+                            {acc.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </>
+              )}
               <Pressable
                 style={styles.primaryBtn}
                 onPress={() => void handleOfflineEntry()}
@@ -690,7 +754,7 @@ export default function App() {
               <View style={styles.card}>
                 <Text style={styles.sectionTitle}>Security</Text>
                 <View style={styles.rowBetween}>
-                  <Text style={styles.mutedText}>Biometric lock preference</Text>
+                  <Text style={styles.mutedText}>Require biometric lock (native build)</Text>
                   <Switch
                     value={biometricEnabled}
                     onValueChange={(v) => void toggleBiometric(v)}

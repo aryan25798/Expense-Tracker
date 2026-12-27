@@ -119,6 +119,28 @@ def _parse_decimal(raw: Any) -> Decimal | None:
         return None
 
 
+def _extract_upi_merchant(description: str) -> str | None:
+    """Extract clean merchant label from Indian UPI narrations (e.g. UPI/DR/1234/ZOMATO/...)."""
+    upper = description.strip().upper()
+    if not upper.startswith("UPI"):
+        return None
+    parts = [p.strip() for p in description.split("/") if p.strip()]
+    if len(parts) >= 4 and parts[1].upper() in {"DR", "CR", "P2M", "P2P"}:
+        candidate = parts[3]
+        if candidate and not candidate.isdigit():
+            return candidate[:160]
+    if len(parts) >= 3:
+        for seg in parts[2:]:
+            if seg and not seg.isdigit() and len(seg) >= 3 and "@" not in seg:
+                return seg[:160]
+    if "-" in description:
+        segs = [s.strip() for s in description.split("-") if s.strip()]
+        for seg in segs[1:]:
+            if seg and not seg.isdigit() and len(seg) >= 3 and "@" not in seg:
+                return seg[:160]
+    return None
+
+
 def _normalize_row_dict(
     row_index: int,
     row: dict[str, Any],
@@ -127,19 +149,32 @@ def _normalize_row_dict(
     lowered = {str(k).strip().lower(): v for k, v in row.items() if k is not None}
     raw_evidence = json.dumps(lowered, default=str)[:2000]
 
-    date_raw = lowered.get("date") or lowered.get("tx_date") or lowered.get("transaction date")
+    date_raw = (
+        lowered.get("date")
+        or lowered.get("tx_date")
+        or lowered.get("txn date")
+        or lowered.get("transaction date")
+        or lowered.get("value dt")
+        or lowered.get("value date")
+    )
     occurred_at = _parse_date(str(date_raw) if date_raw is not None else None)
 
     desc_raw = (
         lowered.get("description")
         or lowered.get("narration")
         or lowered.get("particulars")
+        or lowered.get("transaction remarks")
+        or lowered.get("remarks")
         or lowered.get("memo")
         or ""
     )
     description = str(desc_raw).strip()[:500] or f"Imported row #{row_index}"
     merchant_raw = lowered.get("merchant") or lowered.get("payee")
-    merchant = str(merchant_raw).strip()[:160] if merchant_raw else None
+    merchant = (
+        str(merchant_raw).strip()[:160]
+        if merchant_raw
+        else _extract_upi_merchant(description)
+    )
 
     ccy_raw = lowered.get("currency")
     currency = (
@@ -152,8 +187,20 @@ def _normalize_row_dict(
     tx_type = str(lowered.get("type") or lowered.get("tx_type") or "").strip().lower()
     amount: Decimal | None = None
 
-    debit_raw = lowered.get("debit") or lowered.get("withdrawal")
-    credit_raw = lowered.get("credit") or lowered.get("deposit")
+    debit_raw = (
+        lowered.get("debit")
+        or lowered.get("withdrawal")
+        or lowered.get("withdrawal amt.")
+        or lowered.get("withdrawal amt")
+        or lowered.get("debit amount")
+    )
+    credit_raw = (
+        lowered.get("credit")
+        or lowered.get("deposit")
+        or lowered.get("deposit amt.")
+        or lowered.get("deposit amt")
+        or lowered.get("credit amount")
+    )
     amt_raw = lowered.get("amount")
 
     if debit_raw is not None and str(debit_raw).strip():

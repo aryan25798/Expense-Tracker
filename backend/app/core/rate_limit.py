@@ -6,6 +6,7 @@ import threading
 import time
 from collections import deque
 
+import httpx
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -45,6 +46,41 @@ class SlidingWindowRateLimiter:
 rate_limiter = SlidingWindowRateLimiter()
 
 
+async def _check_upstash_rate_limit(
+    client_ip: str, bucket: str, limit: int, window_seconds: int = 60
+) -> tuple[bool, int, int] | None:
+    """Distributed Upstash Redis REST fixed-window counter. Returns None if unavailable."""
+    settings = get_settings()
+    if (
+        settings.app_env == "test"
+        or not settings.upstash_redis_rest_url
+        or not settings.upstash_redis_rest_token
+    ):
+        return None
+    minute_bucket = int(time.time() // window_seconds)
+    redis_key = f"pfcc:rl:{bucket}:{client_ip}:{minute_bucket}"
+    try:
+        async with httpx.AsyncClient(timeout=1.5) as client:
+            resp = await client.post(
+                f"{settings.upstash_redis_rest_url.rstrip('/')}/pipeline",
+                headers={"Authorization": f"Bearer {settings.upstash_redis_rest_token}"},
+                json=[
+                    ["INCR", redis_key],
+                    ["EXPIRE", redis_key, window_seconds + 5],
+                ],
+            )
+            if resp.status_code != 200:
+                return None
+            payload = resp.json()
+            count = int(payload[0]["result"])
+            if count > limit:
+                retry_after = max(1, window_seconds - int(time.time() % window_seconds))
+                return False, 0, retry_after
+            return True, max(0, limit - count), 0
+    except Exception:
+        return None
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Applies stricter rate limits to authentication routes and skips health probes."""
 
@@ -63,9 +99,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             else settings.rate_limit_per_minute
         )
 
-        allowed, remaining, retry_after = rate_limiter.check(
-            (client_ip, bucket), limit=limit, window_seconds=60.0
-        )
+        dist = await _check_upstash_rate_limit(client_ip, bucket, limit, 60)
+        if dist is not None:
+            allowed, remaining, retry_after = dist
+        else:
+            allowed, remaining, retry_after = rate_limiter.check(
+                (client_ip, bucket), limit=limit, window_seconds=60.0
+            )
         if not allowed:
             return JSONResponse(
                 status_code=429,

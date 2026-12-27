@@ -18,6 +18,30 @@ class MonthlyCashFlowPoint(BaseModel):
     net_cash_flow: str
 
 
+class RecurringExpenseHint(BaseModel):
+    merchant: str
+    estimated_amount: str
+    occurrences: int
+    avg_interval_days: int
+
+
+class SpendAnomalyHint(BaseModel):
+    category: str
+    current_30d: str
+    previous_30d: str
+    delta_pct: str
+
+
+class AnalyticsInsightsResponse(BaseModel):
+    currency: str
+    current_liquid_balance: str
+    upcoming_bills_30d: str
+    recurring_subscriptions_30d: str
+    projected_30d_balance: str
+    probable_recurring: list[RecurringExpenseHint]
+    spend_anomalies: list[SpendAnomalyHint]
+
+
 class DashboardAnalyticsResponse(BaseModel):
     currency: str
     period_days: int

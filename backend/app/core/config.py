@@ -63,6 +63,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 30
     refresh_token_expire_days: int = 14
     kms_master_key_b64: str = Field(default="", alias="KMS_MASTER_KEY_B64")
+    cron_secret: str = Field(default="", alias="CRON_SECRET")
 
     rate_limit_enabled: bool = True
     rate_limit_per_minute: int = 120
@@ -75,6 +76,7 @@ class Settings(BaseSettings):
         "supabase_anon_key",
         "supabase_service_role_key",
         "cors_origins_raw",
+        "cron_secret",
         mode="before",
     )
     @classmethod

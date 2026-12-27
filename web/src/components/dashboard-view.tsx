@@ -19,6 +19,7 @@ import {
   ApiError,
   type AccountResponse,
   type AccountsSummaryResponse,
+  type AnalyticsInsightsResponse,
   type DashboardAnalyticsResponse,
   type DashboardSectionsConfig,
   type GoalResponse,
@@ -82,6 +83,7 @@ export function DashboardView({
   const toast = useToast();
 
   const [analytics, setAnalytics] = useState<DashboardAnalyticsResponse | null>(null);
+  const [insights, setInsights] = useState<AnalyticsInsightsResponse | null>(null);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [goals, setGoals] = useState<GoalResponse[]>([]);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
@@ -92,17 +94,19 @@ export function DashboardView({
   const loadAnalytics = useCallback(async () => {
     setAnalyticsError(null);
     try {
-      const [aRes, gRes] = await Promise.all([
+      const [aRes, gRes, iRes] = await Promise.all([
         apiClient.getDashboardAnalytics(periodDays),
         apiClient.listGoals().catch(() => ({ data: [] as GoalResponse[] })),
+        apiClient.getAnalyticsInsights(currency).catch(() => ({ data: null as AnalyticsInsightsResponse | null })),
       ]);
       setAnalytics(aRes.data);
       setGoals(gRes.data);
+      setInsights(iRes.data);
       setUpdatedAt(new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }));
     } catch (err) {
       setAnalyticsError(err instanceof ApiError ? err.message : "Failed to load analytics.");
     }
-  }, [periodDays]);
+  }, [periodDays, currency]);
 
   useEffect(() => {
     void loadAnalytics();
@@ -246,9 +250,18 @@ export function DashboardView({
               </p>
               <p
                 className="mt-0.5 font-mono-num text-lg font-semibold"
-                style={{ color: totalLiabilities > 0 ? "var(--neg-text)" : "var(--text)" }}
+                style={{
+                  color:
+                    totalLiabilities > 0
+                      ? "var(--neg-text)"
+                      : totalLiabilities < 0
+                        ? "var(--pos-text)"
+                        : "var(--text)",
+                }}
               >
-                {fmt(totalLiabilities)}
+                {totalLiabilities < 0
+                  ? `${fmt(Math.abs(totalLiabilities))} credit`
+                  : fmt(totalLiabilities)}
               </p>
             </div>
             {trialBalance && (
@@ -275,7 +288,10 @@ export function DashboardView({
                 label: "Liabilities",
                 value: totalLiabilities,
                 color: "var(--neg-bar)",
-                formatted: fmt(totalLiabilities),
+                formatted:
+                  totalLiabilities < 0
+                    ? `${fmt(Math.abs(totalLiabilities))} credit`
+                    : fmt(totalLiabilities),
               },
             ]}
           />
@@ -348,8 +364,18 @@ export function DashboardView({
               <span>Credit Card Due</span>
               <CreditCard className="h-3.5 w-3.5" />
             </div>
-            <p className="mt-1 font-mono-num text-lg font-semibold" style={{ color: "var(--text)" }}>
-              {fmt(analytics.credit_card_outstanding)}
+            <p
+              className="mt-1 font-mono-num text-lg font-semibold"
+              style={{
+                color:
+                  Number(analytics.credit_card_outstanding) < 0
+                    ? "var(--pos-text)"
+                    : "var(--text)",
+              }}
+            >
+              {Number(analytics.credit_card_outstanding) < 0
+                ? `${fmt(Math.abs(Number(analytics.credit_card_outstanding)))} credit`
+                : fmt(analytics.credit_card_outstanding)}
             </p>
             <div className="mt-2">
               <UtilizationMeter
@@ -425,6 +451,101 @@ export function DashboardView({
             </div>
           </button>
         </div>
+      )}
+
+      {/* Financial Insights & 30-Day Runway */}
+      {insights && (
+        <Panel
+          title="Financial Insights & 30-Day Runway"
+          subtitle="Deterministic projection from liquid balances, upcoming bills, subscriptions, and spending history"
+        >
+          <div className="grid gap-4 sm:grid-cols-4">
+            <div>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>Liquid balance</p>
+              <p className="font-mono-num mt-0.5 text-base font-semibold" style={{ color: "var(--text)" }}>
+                {fmt(insights.current_liquid_balance)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>Upcoming bills (30d)</p>
+              <p className="font-mono-num mt-0.5 text-base font-semibold" style={{ color: "var(--text)" }}>
+                {fmt(insights.upcoming_bills_30d)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>Subscriptions (30d)</p>
+              <p className="font-mono-num mt-0.5 text-base font-semibold" style={{ color: "var(--text)" }}>
+                {fmt(insights.recurring_subscriptions_30d)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>Projected 30d balance</p>
+              <p
+                className="font-mono-num mt-0.5 text-base font-semibold"
+                style={{
+                  color:
+                    Number(insights.projected_30d_balance) < 0
+                      ? "var(--neg-text)"
+                      : "var(--pos-text)",
+                }}
+              >
+                {fmt(insights.projected_30d_balance)}
+              </p>
+            </div>
+          </div>
+
+          <div
+            className="mt-4 grid gap-4 border-t pt-4 sm:grid-cols-2"
+            style={{ borderColor: "var(--border)" }}
+          >
+            <div>
+              <p className="text-xs font-semibold" style={{ color: "var(--text)" }}>
+                Probable recurring expenses
+              </p>
+              {insights.probable_recurring.length === 0 ? (
+                <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
+                  No repeating monthly patterns detected yet.
+                </p>
+              ) : (
+                <ul className="mt-1.5 space-y-1 text-xs">
+                  {insights.probable_recurring.map((r) => (
+                    <li key={r.merchant} className="flex items-center justify-between gap-2">
+                      <span className="truncate" style={{ color: "var(--text-secondary)" }}>
+                        {r.merchant} ({r.occurrences}× · ~{r.avg_interval_days}d)
+                      </span>
+                      <span className="font-mono-num shrink-0 font-medium" style={{ color: "var(--text)" }}>
+                        {fmt(r.estimated_amount)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div>
+              <p className="text-xs font-semibold" style={{ color: "var(--text)" }}>
+                Spend anomalies (&gt;35% vs prior 30d)
+              </p>
+              {insights.spend_anomalies.length === 0 ? (
+                <p className="mt-1 text-xs" style={{ color: "var(--text-muted)" }}>
+                  No unusual category spikes detected.
+                </p>
+              ) : (
+                <ul className="mt-1.5 space-y-1 text-xs">
+                  {insights.spend_anomalies.map((a) => (
+                    <li key={a.category} className="flex items-center justify-between gap-2">
+                      <span className="truncate" style={{ color: "var(--text-secondary)" }}>
+                        {a.category} (+{a.delta_pct}%)
+                      </span>
+                      <span className="font-mono-num shrink-0 font-medium" style={{ color: "var(--neg-text)" }}>
+                        {fmt(a.current_30d)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </Panel>
       )}
 
       {/* Spending Breakdown + Investments & Goals */}
@@ -558,7 +679,9 @@ export function DashboardView({
                         </p>
                       </div>
                       <span className="shrink-0 font-mono-num font-medium" style={{ color: "var(--text)" }}>
-                        {formatMoney(acc.balance, acc.currency, prefs.number_locale)}
+                        {acc.account_type === "liability" && Number(acc.balance) < 0
+                          ? `${formatMoney(Math.abs(Number(acc.balance)), acc.currency, prefs.number_locale)} credit`
+                          : formatMoney(acc.balance, acc.currency, prefs.number_locale)}
                       </span>
                     </li>
                   ))}

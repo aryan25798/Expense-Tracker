@@ -15,6 +15,12 @@ from app.domains.agents.models import AIMemory, AIToolCall
 from app.domains.agents.registry import AgentSpec
 from app.domains.ai_gateway.adapters import ToolCall, ToolDefinition
 from app.domains.auth.models import User
+from app.domains.automation.models import (
+    AutomationApproval,
+    AutomationLevel,
+    AutomationRule,
+    AutomationRun,
+)
 from app.domains.bills.service import list_bills
 from app.domains.budgets.service import list_budgets
 from app.domains.credit_cards.service import list_credit_cards
@@ -26,8 +32,7 @@ from app.domains.net_worth.service import compute_current_net_worth
 from app.domains.subscriptions.service import list_subscriptions
 from app.domains.tax.service import get_tax_summary
 from app.domains.transactions.models import TransactionType
-from app.domains.transactions.schemas import TransactionCreateRequest
-from app.domains.transactions.service import create_transaction, list_transactions
+from app.domains.transactions.service import list_transactions
 
 TOOL_DEFINITIONS: dict[str, ToolDefinition] = {
     "get_accounts_summary": ToolDefinition(
@@ -236,21 +241,84 @@ async def _dispatch_tool(
         await session.flush()
         return {"saved": True, "id": str(mem.id), "key": mem.key, "content": mem.content}
     if tool_name == "record_transaction":
-        tx = await create_transaction(
-            session,
+        from datetime import UTC, datetime
+
+        # Validate inputs strictly before queueing approval
+        tx_type = TransactionType(str(args["tx_type"]))
+        amount = Decimal(str(args["amount"]))
+        if amount <= Decimal("0"):
+            raise ValueError("Transaction amount must be positive.")
+        currency = str(args.get("currency") or user.base_currency).upper()
+        source_id = uuid.UUID(str(args["source_account_id"]))
+        dest_id = uuid.UUID(str(args["destination_account_id"]))
+        description = str(args["description"]).strip()
+        merchant = str(args["merchant"]).strip() if args.get("merchant") else None
+
+        # Reuse or create the user-scoped rule that anchors AI write approvals
+        rule = (
+            await session.execute(
+                select(AutomationRule).where(
+                    AutomationRule.user_id == user.id,
+                    AutomationRule.workflow_type == "ai_action",
+                )
+            )
+        ).scalar_one_or_none()
+        if rule is None:
+            rule = AutomationRule(
+                user_id=user.id,
+                name="AI Copilot Actions",
+                workflow_type="ai_action",
+                automation_level=AutomationLevel.SUGGESTED.value,
+                schedule_cron="manual",
+                status="active",
+                config_json={"source": "ai_copilot"},
+            )
+            session.add(rule)
+            await session.flush()
+
+        run = AutomationRun(
             user_id=user.id,
-            payload=TransactionCreateRequest(
-                tx_type=TransactionType(str(args["tx_type"])),
-                amount=Decimal(str(args["amount"])),
-                currency=str(args.get("currency") or user.base_currency),
-                source_account_id=uuid.UUID(str(args["source_account_id"])),
-                destination_account_id=uuid.UUID(str(args["destination_account_id"])),
-                description=str(args["description"]),
-                merchant=str(args["merchant"]) if args.get("merchant") else None,
-            ),
-            idempotency_key=idempotency_key,
+            rule_id=rule.id,
+            status="awaiting_approval",
+            summary=f"AI proposed {tx_type.value}: {amount} {currency} — {description}"[:500],
+            result_json={"tool_name": "record_transaction", "idempotency_key": idempotency_key},
+            started_at=datetime.now(UTC),
         )
-        return {"recorded": True, "transaction": tx.model_dump(mode="json")}
+        session.add(run)
+        await session.flush()
+
+        approval = AutomationApproval(
+            user_id=user.id,
+            run_id=run.id,
+            action_type="ai_record_transaction",
+            description=(
+                f"Record {tx_type.value} of {amount} {currency}: {description}"
+                + (f" ({merchant})" if merchant else "")
+            )[:500],
+            proposed_payload={
+                "tx_type": tx_type.value,
+                "amount": str(amount),
+                "currency": currency,
+                "source_account_id": str(source_id),
+                "destination_account_id": str(dest_id),
+                "description": description,
+                "merchant": merchant,
+                "idempotency_key": idempotency_key,
+            },
+            status="pending",
+        )
+        session.add(approval)
+        await session.flush()
+        return {
+            "recorded": False,
+            "requires_approval": True,
+            "approval_id": str(approval.id),
+            "status": "pending",
+            "message": (
+                "Transaction queued for human approval in Automation → Approvals. "
+                "It will post to the ledger only after you approve it."
+            ),
+        }
 
     raise ValueError(f"Unknown tool '{tool_name}'.")
 

@@ -197,7 +197,7 @@ async def test_indian_fy_tax_summary_and_caps(api_client: AsyncClient) -> None:
     summary = (
         await api_client.get("/api/v1/tax/summary?financial_year=FY2025-26", headers=headers)
     ).json()
-    assert summary["rule_version"] == "IN-FY2025-26-v1"
+    assert summary["rule_version"] == "IN-FY2025-26-v2"
     # Verify statutory caps enforced
     assert summary["deduction_80c_claimed"] == "200000.0000"
     assert summary["deduction_80c_allowed"] == "150000.0000"

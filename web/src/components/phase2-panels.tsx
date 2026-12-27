@@ -10,6 +10,7 @@ import {
   type BillsListResponse,
   type BudgetsListResponse,
   type CreditCardsSummaryResponse,
+  type StatementResponse,
   type SubscriptionsSummaryResponse,
 } from "@/lib/api-client";
 import { UtilizationMeter } from "./ui/charts";
@@ -37,10 +38,19 @@ function fmt(amount: string, currency: string): string {
   }).format(num);
 }
 
+function fmtLiability(amount: string, currency: string): string {
+  const num = Number(amount);
+  if (!Number.isFinite(num)) return `${amount} ${currency}`;
+  if (num < 0) return `${fmt(String(Math.abs(num)), currency)} credit`;
+  return fmt(amount, currency);
+}
+
 export function CreditCardsPanel({
+  accounts = [],
   currency,
   onChanged,
 }: {
+  accounts?: AccountResponse[];
   currency: string;
   onChanged: () => Promise<void>;
 }) {
@@ -52,6 +62,73 @@ export function CreditCardsPanel({
   const [limit, setLimit] = useState("");
   const [billingDay, setBillingDay] = useState("15");
   const [dueDay, setDueDay] = useState("5");
+
+  const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
+  const [statements, setStatements] = useState<Record<string, StatementResponse[]>>({});
+  const [stmtStart, setStmtStart] = useState(() => new Date().toISOString().slice(0, 10));
+  const [stmtEnd, setStmtEnd] = useState(() => new Date().toISOString().slice(0, 10));
+  const [stmtDue, setStmtDue] = useState(() => new Date().toISOString().slice(0, 10));
+  const [stmtBalance, setStmtBalance] = useState("");
+  const [stmtMinDue, setStmtMinDue] = useState("");
+  const assetAccounts = accounts.filter((a) => a.account_type === "asset" && a.is_active);
+  const [paySourceId, setPaySourceId] = useState(assetAccounts[0]?.id ?? "");
+
+  const loadStatements = useCallback(async (cardId: string) => {
+    try {
+      const res = await apiClient.listStatements(cardId);
+      setStatements((prev) => ({ ...prev, [cardId]: res.data }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load statements.");
+    }
+  }, []);
+
+  async function toggleStatements(cardId: string) {
+    if (expandedCardId === cardId) {
+      setExpandedCardId(null);
+      return;
+    }
+    setExpandedCardId(cardId);
+    await loadStatements(cardId);
+  }
+
+  async function handleAddStatement(e: FormEvent, cardId: string) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiClient.createStatement(cardId, {
+        period_start: stmtStart,
+        period_end: stmtEnd,
+        due_date: stmtDue,
+        statement_balance: stmtBalance,
+        minimum_due: stmtMinDue || "0",
+      });
+      setStmtBalance("");
+      setStmtMinDue("");
+      await loadStatements(cardId);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to add statement.");
+    }
+  }
+
+  async function handlePayStatement(cardId: string, stmt: StatementResponse) {
+    const sourceId = paySourceId || assetAccounts[0]?.id;
+    if (!sourceId) {
+      setError("Create or select a bank/asset account first to pay a statement.");
+      return;
+    }
+    setError(null);
+    try {
+      await apiClient.payStatement(cardId, stmt.id, {
+        source_account_id: sourceId,
+        amount: stmt.remaining_due,
+      });
+      await loadStatements(cardId);
+      await load();
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to pay statement.");
+    }
+  }
 
   const load = useCallback(async () => {
     setError(null);
@@ -100,8 +177,8 @@ export function CreditCardsPanel({
           <MetricCard label="Total credit limit" value={fmt(data.total_limit, currency)} />
           <MetricCard
             label="Total outstanding"
-            value={fmt(data.total_outstanding, currency)}
-            tone={Number(data.total_outstanding) > 0 ? "negative" : "neutral"}
+            value={fmtLiability(data.total_outstanding, currency)}
+            tone={Number(data.total_outstanding) > 0 ? "negative" : Number(data.total_outstanding) < 0 ? "positive" : "neutral"}
           />
           <MetricCard
             label="Overall utilization"
@@ -141,7 +218,7 @@ export function CreditCardsPanel({
                     </div>
                     <div className="text-right">
                       <p className="num-tabular text-sm font-semibold" style={{ color: "var(--text)" }}>
-                        {fmt(card.current_outstanding, card.currency)}
+                        {fmtLiability(card.current_outstanding, card.currency)}
                       </p>
                       <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
                         of {fmt(card.credit_limit, card.currency)} ({card.utilization_pct}%)
@@ -153,6 +230,123 @@ export function CreditCardsPanel({
                     max={Number(card.credit_limit)}
                     label={`${card.card_name} credit utilization`}
                   />
+                  <div className="flex items-center justify-end">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void toggleStatements(card.id)}
+                    >
+                      {expandedCardId === card.id ? "Hide statements" : "Statements & pay"}
+                    </Button>
+                  </div>
+                  {expandedCardId === card.id && (
+                    <div
+                      className="space-y-3 rounded-lg border p-3.5"
+                      style={{
+                        backgroundColor: "var(--surface-subtle)",
+                        borderColor: "var(--border)",
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold" style={{ color: "var(--text)" }}>
+                          Billing statements
+                        </p>
+                        {assetAccounts.length > 0 && (
+                          <Select
+                            value={paySourceId || assetAccounts[0]?.id || ""}
+                            onChange={(e) => setPaySourceId(e.target.value)}
+                            className="h-8 max-w-[200px] text-xs"
+                          >
+                            {assetAccounts.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                Pay from: {a.name}
+                              </option>
+                            ))}
+                          </Select>
+                        )}
+                      </div>
+                      {(statements[card.id] ?? []).length === 0 ? (
+                        <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                          No statements logged yet for this card.
+                        </p>
+                      ) : (
+                        <ul className="divide-y rounded-md border" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}>
+                          {(statements[card.id] ?? []).map((stmt) => (
+                            <li
+                              key={stmt.id}
+                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                              style={{ borderColor: "var(--border)" }}
+                            >
+                              <div>
+                                <p className="num-tabular font-medium" style={{ color: "var(--text)" }}>
+                                  {stmt.period_start} → {stmt.period_end}
+                                </p>
+                                <p className="num-tabular" style={{ color: "var(--text-muted)" }}>
+                                  Due {stmt.due_date} · Remaining {fmt(stmt.remaining_due, card.currency)}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <Badge tone={stmt.status === "paid" ? "positive" : "warning"}>
+                                  {stmt.status}
+                                </Badge>
+                                {Number(stmt.remaining_due) > 0 && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    onClick={() => void handlePayStatement(card.id, stmt)}
+                                  >
+                                    Pay
+                                  </Button>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <form
+                        onSubmit={(e) => void handleAddStatement(e, card.id)}
+                        className="grid gap-2 sm:grid-cols-5"
+                      >
+                        <Input
+                          type="date"
+                          required
+                          value={stmtStart}
+                          onChange={(e) => setStmtStart(e.target.value)}
+                          aria-label="Statement start date"
+                          className="h-8 text-xs"
+                        />
+                        <Input
+                          type="date"
+                          required
+                          value={stmtEnd}
+                          onChange={(e) => setStmtEnd(e.target.value)}
+                          aria-label="Statement end date"
+                          className="h-8 text-xs"
+                        />
+                        <Input
+                          type="date"
+                          required
+                          value={stmtDue}
+                          onChange={(e) => setStmtDue(e.target.value)}
+                          aria-label="Statement due date"
+                          className="h-8 text-xs"
+                        />
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          placeholder="Balance"
+                          value={stmtBalance}
+                          onChange={(e) => setStmtBalance(e.target.value)}
+                          className="num-tabular h-8 text-xs"
+                        />
+                        <Button size="sm" type="submit" className="h-8">
+                          Log stmt
+                        </Button>
+                      </form>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

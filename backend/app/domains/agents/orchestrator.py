@@ -37,7 +37,7 @@ from app.domains.agents.schemas import (
 )
 from app.domains.agents.tools import execute_permissioned_tool, tools_for_agent
 from app.domains.ai_gateway.adapters import ChatMessage, CompletionRequest, ToolDefinition
-from app.domains.ai_gateway.service import complete_with_gateway
+from app.domains.ai_gateway.service import complete_with_gateway, get_preferences
 from app.domains.audit.service import record_audit_log
 from app.domains.auth.models import User
 
@@ -220,6 +220,10 @@ async def run_orchestrated_turn(
         )
 
         # Node 2: route_and_plan (LLM-reasoned tool selection — no regex routing!)
+        user_ai_prefs = await get_preferences(session, user_id=user.id)
+        selected_model = user_ai_prefs.preferred_model or "gemini-2.5-flash"
+        await session.commit()
+
         await emit("stage", {"node": "route_and_plan"})
         catalog_text = "\n".join(
             f"- {s.name}: {s.responsibility}" for s in list_agent_specs()
@@ -229,7 +233,7 @@ async def run_orchestrated_turn(
             user_id=user.id,
             agent_name="orchestrator",
             request=CompletionRequest(
-                model="gemini-2.5-flash",
+                model=selected_model,
                 system_prompt=(
                     "You are the Central Orchestrator for Personal Finance Command Center. "
                     "Call `select_agent` to route the user request to the single best specialist:\n"
@@ -289,12 +293,14 @@ async def run_orchestrated_turn(
         final_text = ""
 
         for step in range(_MAX_AGENT_STEPS):
+            # Commit pending checkpoints/tool logs before slow outbound LLM call
+            await session.commit()
             resp = await complete_with_gateway(
                 session,
                 user_id=user.id,
                 agent_name=agent_spec.name,
                 request=CompletionRequest(
-                    model="gemini-2.5-flash",
+                    model=selected_model,
                     system_prompt=sys_prompt,
                     messages=agent_messages,
                     tools=permitted_tools,

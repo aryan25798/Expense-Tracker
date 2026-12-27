@@ -731,6 +731,65 @@ export interface PushDeviceResponse {
   created_at: string;
 }
 
+export interface AmortizationRow {
+  installment_number: number;
+  payment_date: string;
+  opening_balance: string;
+  emi_amount: string;
+  principal_component: string;
+  interest_component: string;
+  closing_balance: string;
+}
+
+export interface LoanScheduleResponse {
+  loan_id: string;
+  total_interest: string;
+  total_payable: string;
+  schedule: AmortizationRow[];
+}
+
+export interface TaxRecordResponse {
+  id: string;
+  financial_year: string;
+  record_type: string;
+  section: string | null;
+  title: string;
+  amount: string;
+  currency: string;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface AuditLogResponse {
+  id: string;
+  correlation_id: string | null;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AnalyticsInsightsResponse {
+  currency: string;
+  current_liquid_balance: string;
+  upcoming_bills_30d: string;
+  recurring_subscriptions_30d: string;
+  projected_30d_balance: string;
+  probable_recurring: Array<{
+    merchant: string;
+    estimated_amount: string;
+    occurrences: number;
+    avg_interval_days: number;
+  }>;
+  spend_anomalies: Array<{
+    category: string;
+    current_30d: string;
+    previous_30d: string;
+    delta_pct: string;
+  }>;
+}
+
 function generateId(prefix = "web"): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -738,26 +797,49 @@ function generateId(prefix = "web"): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-async function tryRefreshTokens(): Promise<boolean> {
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) return false;
+let refreshInFlight: Promise<boolean> | null = null;
 
-  try {
-    const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ refresh_token: refreshToken }),
-    });
-    if (!res.ok) {
+function notifyAuthExpired(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("pfcc:auth-expired"));
+  }
+}
+
+async function tryRefreshTokens(): Promise<boolean> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  refreshInFlight = (async () => {
+    const refreshToken = getRefreshToken();
+    if (!refreshToken) {
       clearTokens();
+      notifyAuthExpired();
       return false;
     }
-    const data = (await res.json()) as TokenResponse;
-    setTokens(data.access_token, data.refresh_token);
-    return true;
-  } catch {
-    return false;
-  }
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!res.ok) {
+        clearTokens();
+        notifyAuthExpired();
+        return false;
+      }
+      const data = (await res.json()) as TokenResponse;
+      setTokens(data.access_token, data.refresh_token);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
 }
 
 export async function apiFetch<T>(
@@ -1432,6 +1514,59 @@ export const apiClient = {
       body: payload,
       auth: true,
     }),
+
+  getLoanSchedule: (loanId: string) =>
+    apiFetch<LoanScheduleResponse>(`/api/v1/loans/${loanId}/schedule`, { auth: true }),
+
+  recordLoanRepayment: (
+    loanId: string,
+    payload: {
+      payment_date: string;
+      principal_component: string;
+      interest_component?: string;
+      is_prepayment?: boolean;
+      source_account_id?: string | null;
+    },
+  ) =>
+    apiFetch<unknown>(`/api/v1/loans/${loanId}/repayments`, {
+      method: "POST",
+      body: payload,
+      auth: true,
+    }),
+
+  recordInvestmentTx: (
+    holdingId: string,
+    payload: {
+      action: "buy" | "sell" | "dividend" | "revalue";
+      quantity?: string;
+      unit_price?: string;
+      total_amount?: string;
+      fees?: string;
+      valuation_source?: string;
+      notes?: string | null;
+    },
+  ) =>
+    apiFetch<HoldingResponse>(`/api/v1/investments/holdings/${holdingId}/transactions`, {
+      method: "POST",
+      body: payload,
+      auth: true,
+    }),
+
+  listTaxRecords: (fy?: string) => {
+    const qs = fy ? `?financial_year=${encodeURIComponent(fy)}` : "";
+    return apiFetch<TaxRecordResponse[]>(`/api/v1/tax/records${qs}`, { auth: true });
+  },
+
+  listAuditLogs: (limit = 50) =>
+    apiFetch<AuditLogResponse[]>(`/api/v1/governance/audit-logs?limit=${limit}`, { auth: true }),
+
+  exportGovernanceData: () =>
+    apiFetch<Record<string, unknown>>("/api/v1/governance/export", { auth: true }),
+
+  getAnalyticsInsights: (currency?: string) => {
+    const qs = currency ? `?currency=${encodeURIComponent(currency)}` : "";
+    return apiFetch<AnalyticsInsightsResponse>(`/api/v1/analytics/insights${qs}`, { auth: true });
+  },
 
   globalSearch: (
     q: string,

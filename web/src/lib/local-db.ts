@@ -336,6 +336,12 @@ export async function putOutboxItem(item: LocalOutboxRecord): Promise<void> {
   });
 }
 
+export async function deleteOutboxItem(id: string): Promise<void> {
+  await runTx("outbox", "readwrite", async (tx) => {
+    await reqPromise(tx.objectStore("outbox").delete(id));
+  });
+}
+
 export async function listOutboxItems(statuses?: OutboxState[]): Promise<LocalOutboxRecord[]> {
   const res = await runTx("outbox", "readonly", async (tx) => {
     return (await reqPromise(tx.objectStore("outbox").getAll())) as LocalOutboxRecord[];

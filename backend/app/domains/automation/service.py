@@ -33,7 +33,9 @@ from app.domains.budgets.service import list_budgets
 from app.domains.credit_cards.service import list_credit_cards
 from app.domains.net_worth.service import capture_snapshot, compute_current_net_worth
 from app.domains.subscriptions.service import list_subscriptions
-from app.domains.transactions.service import list_transactions
+from app.domains.transactions.models import TransactionType
+from app.domains.transactions.schemas import TransactionCreateRequest
+from app.domains.transactions.service import create_transaction, list_transactions
 
 
 def _to_rule_resp(r: AutomationRule) -> AutomationRuleResponse:
@@ -348,6 +350,30 @@ async def decide_approval(
             run.status = "completed"
             run.summary = f"Approved & captured snapshot: {snap.net_worth} {snap.currency}."
             run.result_json = snap.model_dump(mode="json")
+            run.completed_at = now
+    elif decision == "approved" and approval.action_type == "ai_record_transaction":
+        payload = approval.proposed_payload
+        idem = str(payload.get("idempotency_key") or f"approval-{approval.id}")[:128]
+        tx = await create_transaction(
+            session,
+            user_id=user.id,
+            payload=TransactionCreateRequest(
+                tx_type=TransactionType(str(payload["tx_type"])),
+                amount=Decimal(str(payload["amount"])),
+                currency=str(payload.get("currency") or user.base_currency),
+                source_account_id=uuid.UUID(str(payload["source_account_id"])),
+                destination_account_id=uuid.UUID(str(payload["destination_account_id"])),
+                description=str(payload["description"]),
+                merchant=str(payload["merchant"]) if payload.get("merchant") else None,
+            ),
+            idempotency_key=idem,
+        )
+        if run is not None:
+            run.status = "completed"
+            run.summary = (
+                f"Approved & posted {tx.tx_type}: {tx.amount} {tx.currency} — {tx.description}"
+            )[:500]
+            run.result_json = tx.model_dump(mode="json")
             run.completed_at = now
     elif decision == "rejected" and run is not None:
         run.status = "cancelled"

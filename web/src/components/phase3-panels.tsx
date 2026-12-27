@@ -5,11 +5,15 @@ import { Landmark, Plus, Shield, TrendingUp } from "lucide-react";
 import {
   apiClient,
   ApiError,
+  type AccountResponse,
+  type LoanScheduleResponse,
   type LoansSummaryResponse,
   type PoliciesSummaryResponse,
   type PortfolioSummaryResponse,
+  type TaxRecordResponse,
   type TaxSummaryResponse,
 } from "@/lib/api-client";
+import { AllocationBar } from "./ui/charts";
 import {
   Badge,
   Button,
@@ -44,6 +48,12 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
   const [currPrice, setCurrPrice] = useState("");
   const [source, setSource] = useState("manual");
 
+  const [txHoldingId, setTxHoldingId] = useState<string | null>(null);
+  const [txAction, setTxAction] = useState<"buy" | "sell" | "dividend" | "revalue">("buy");
+  const [txQty, setTxQty] = useState("");
+  const [txPrice, setTxPrice] = useState("");
+  const [txTotal, setTxTotal] = useState("");
+
   const load = useCallback(async () => {
     setError(null);
     try {
@@ -56,6 +66,26 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function handleLogTx(e: FormEvent, holdingId: string) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiClient.recordInvestmentTx(holdingId, {
+        action: txAction,
+        quantity: txAction === "dividend" ? "0" : txQty || "0",
+        unit_price: txAction === "dividend" ? "0" : txPrice || "0",
+        total_amount: txAction === "dividend" ? txTotal || "0" : undefined,
+      });
+      setTxHoldingId(null);
+      setTxQty("");
+      setTxPrice("");
+      setTxTotal("");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to record investment transaction.");
+    }
+  }
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
@@ -85,15 +115,33 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
       {error && <ErrorBanner message={error} onRetry={() => void load()} />}
 
       {data && (
-        <div className="grid gap-4 sm:grid-cols-3">
-          <MetricCard label="Cost basis" value={fmt(data.total_cost_basis, currency)} />
-          <MetricCard label="Current value" value={fmt(data.total_current_value, currency)} />
-          <MetricCard
-            label="Unrealized gain"
-            value={fmt(data.total_unrealized_gain, currency)}
-            tone={Number(data.total_unrealized_gain) >= 0 ? "positive" : "negative"}
-          />
-        </div>
+        <>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <MetricCard label="Cost basis" value={fmt(data.total_cost_basis, currency)} />
+            <MetricCard label="Current value" value={fmt(data.total_current_value, currency)} />
+            <MetricCard
+              label="Unrealized gain"
+              value={fmt(data.total_unrealized_gain, currency)}
+              tone={Number(data.total_unrealized_gain) >= 0 ? "positive" : "negative"}
+            />
+          </div>
+          {data.allocation.length > 0 && (
+            <Panel title="Asset allocation" subtitle="Share of current portfolio value">
+              <AllocationBar
+                ariaLabel="Portfolio asset allocation"
+                segments={data.allocation.map((s, idx) => {
+                  const palette = ["#1d4ed8", "#0f766e", "#b45309", "#6d28d9", "#475569", "#0369a1"];
+                  return {
+                    label: s.asset_class.replace("_", " "),
+                    value: Number(s.value),
+                    color: palette[idx % palette.length]!,
+                    formatted: fmt(s.value, currency),
+                  };
+                })}
+              />
+            </Panel>
+          )}
+        </>
       )}
 
       <div className="grid gap-6 lg:grid-cols-3">
@@ -143,7 +191,76 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
                     >
                       {fmt(h.unrealized_gain, h.currency)} ({h.unrealized_gain_pct}%)
                     </p>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="mt-1 h-7 px-2 text-xs"
+                      onClick={() => setTxHoldingId(txHoldingId === h.id ? null : h.id)}
+                    >
+                      {txHoldingId === h.id ? "Close" : "Log tx"}
+                    </Button>
                   </div>
+                  {txHoldingId === h.id && (
+                    <form
+                      onSubmit={(e) => void handleLogTx(e, h.id)}
+                      className="mt-2 grid w-full gap-2 rounded-lg border p-3 sm:grid-cols-4"
+                      style={{
+                        backgroundColor: "var(--surface-subtle)",
+                        borderColor: "var(--border)",
+                      }}
+                    >
+                      <Select
+                        value={txAction}
+                        onChange={(e) =>
+                          setTxAction(e.target.value as "buy" | "sell" | "dividend" | "revalue")
+                        }
+                        className="h-8 text-xs"
+                      >
+                        <option value="buy">Buy</option>
+                        <option value="sell">Sell</option>
+                        <option value="dividend">Dividend</option>
+                        <option value="revalue">Revalue</option>
+                      </Select>
+                      {txAction === "dividend" ? (
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          placeholder="Amount"
+                          value={txTotal}
+                          onChange={(e) => setTxTotal(e.target.value)}
+                          className="num-tabular h-8 text-xs sm:col-span-2"
+                        />
+                      ) : (
+                        <>
+                          <Input
+                            type="number"
+                            step="0.0001"
+                            min="0"
+                            required
+                            placeholder="Qty"
+                            value={txQty}
+                            onChange={(e) => setTxQty(e.target.value)}
+                            className="num-tabular h-8 text-xs"
+                          />
+                          <Input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            required
+                            placeholder="Unit price"
+                            value={txPrice}
+                            onChange={(e) => setTxPrice(e.target.value)}
+                            className="num-tabular h-8 text-xs"
+                          />
+                        </>
+                      )}
+                      <Button size="sm" type="submit" className="h-8">
+                        Save
+                      </Button>
+                    </form>
+                  )}
                 </li>
               ))}
             </ul>
@@ -236,7 +353,15 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
   );
 }
 
-export function LoansPanel({ currency, onChanged }: { currency: string; onChanged: () => Promise<void> }) {
+export function LoansPanel({
+  accounts = [],
+  currency,
+  onChanged,
+}: {
+  accounts?: AccountResponse[];
+  currency: string;
+  onChanged: () => Promise<void>;
+}) {
   const [data, setData] = useState<LoansSummaryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lender, setLender] = useState("");
@@ -246,6 +371,48 @@ export function LoansPanel({ currency, onChanged }: { currency: string; onChange
   const [rate, setRate] = useState("");
   const [tenure, setTenure] = useState("60");
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+
+  const [expandedLoanId, setExpandedLoanId] = useState<string | null>(null);
+  const [schedules, setSchedules] = useState<Record<string, LoanScheduleResponse>>({});
+  const [repPrincipal, setRepPrincipal] = useState("");
+  const [repInterest, setRepInterest] = useState("");
+  const assetAccounts = accounts.filter((a) => a.account_type === "asset" && a.is_active);
+  const [repSourceId, setRepSourceId] = useState(assetAccounts[0]?.id ?? "");
+
+  async function toggleSchedule(loanId: string) {
+    if (expandedLoanId === loanId) {
+      setExpandedLoanId(null);
+      return;
+    }
+    setExpandedLoanId(loanId);
+    try {
+      const res = await apiClient.getLoanSchedule(loanId);
+      setSchedules((prev) => ({ ...prev, [loanId]: res.data }));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to load amortization schedule.");
+    }
+  }
+
+  async function handleRepay(e: FormEvent, loanId: string) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await apiClient.recordLoanRepayment(loanId, {
+        payment_date: new Date().toISOString().slice(0, 10),
+        principal_component: repPrincipal,
+        interest_component: repInterest || "0",
+        source_account_id: repSourceId || assetAccounts[0]?.id || null,
+      });
+      setRepPrincipal("");
+      setRepInterest("");
+      const res = await apiClient.getLoanSchedule(loanId);
+      setSchedules((prev) => ({ ...prev, [loanId]: res.data }));
+      await load();
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to record repayment.");
+    }
+  }
 
   const load = useCallback(async () => {
     setError(null);
@@ -340,7 +507,96 @@ export function LoansPanel({ currency, onChanged }: { currency: string; onChange
                     <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
                       EMI {fmt(loan.emi_amount, loan.currency)}
                     </p>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="mt-1 h-7 px-2 text-xs"
+                      onClick={() => void toggleSchedule(loan.id)}
+                    >
+                      {expandedLoanId === loan.id ? "Hide schedule" : "Schedule & pay"}
+                    </Button>
                   </div>
+                  {expandedLoanId === loan.id && (
+                    <div
+                      className="mt-2 w-full space-y-3 rounded-lg border p-3"
+                      style={{
+                        backgroundColor: "var(--surface-subtle)",
+                        borderColor: "var(--border)",
+                      }}
+                    >
+                      <form
+                        onSubmit={(e) => void handleRepay(e, loan.id)}
+                        className="grid gap-2 sm:grid-cols-4"
+                      >
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          placeholder="Principal"
+                          value={repPrincipal}
+                          onChange={(e) => setRepPrincipal(e.target.value)}
+                          className="num-tabular h-8 text-xs"
+                        />
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="Interest"
+                          value={repInterest}
+                          onChange={(e) => setRepInterest(e.target.value)}
+                          className="num-tabular h-8 text-xs"
+                        />
+                        <Select
+                          value={repSourceId || assetAccounts[0]?.id || ""}
+                          onChange={(e) => setRepSourceId(e.target.value)}
+                          className="h-8 text-xs"
+                        >
+                          <option value="">Track only (no bank debit)</option>
+                          {assetAccounts.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))}
+                        </Select>
+                        <Button size="sm" type="submit" className="h-8">
+                          Record EMI
+                        </Button>
+                      </form>
+                      {schedules[loan.id] && (
+                        <div className="space-y-1.5">
+                          <p className="num-tabular text-xs" style={{ color: "var(--text-secondary)" }}>
+                            Total interest: {fmt(schedules[loan.id]!.total_interest, loan.currency)} · Total payable:{" "}
+                            {fmt(schedules[loan.id]!.total_payable, loan.currency)}
+                          </p>
+                          <div className="overflow-x-auto rounded border" style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}>
+                            <table className="w-full text-left text-xs">
+                              <thead>
+                                <tr style={{ borderBottom: "1px solid var(--border)", color: "var(--text-muted)" }}>
+                                  <th className="px-2.5 py-1.5">#</th>
+                                  <th className="px-2.5 py-1.5">Date</th>
+                                  <th className="px-2.5 py-1.5 text-right">Principal</th>
+                                  <th className="px-2.5 py-1.5 text-right">Interest</th>
+                                  <th className="px-2.5 py-1.5 text-right">Closing</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {schedules[loan.id]!.schedule.slice(0, 6).map((row) => (
+                                  <tr key={row.installment_number} style={{ borderBottom: "1px solid var(--border)" }}>
+                                    <td className="num-tabular px-2.5 py-1.5">{row.installment_number}</td>
+                                    <td className="num-tabular px-2.5 py-1.5">{row.payment_date}</td>
+                                    <td className="num-tabular px-2.5 py-1.5 text-right">{fmt(row.principal_component, loan.currency)}</td>
+                                    <td className="num-tabular px-2.5 py-1.5 text-right">{fmt(row.interest_component, loan.currency)}</td>
+                                    <td className="num-tabular px-2.5 py-1.5 text-right">{fmt(row.closing_balance, loan.currency)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -441,8 +697,9 @@ export function LoansPanel({ currency, onChanged }: { currency: string; onChange
 }
 
 export function TaxPanel({ currency }: { currency: string }) {
-  const [fy] = useState("FY2025-26");
+  const [fy, setFy] = useState("FY2025-26");
   const [summary, setSummary] = useState<TaxSummaryResponse | null>(null);
+  const [records, setRecords] = useState<TaxRecordResponse[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [recordType, setRecordType] = useState("income_salary");
   const [title, setTitle] = useState("");
@@ -451,7 +708,12 @@ export function TaxPanel({ currency }: { currency: string }) {
   const load = useCallback(async () => {
     setError(null);
     try {
-      setSummary((await apiClient.getTaxSummary(fy)).data);
+      const [sumRes, recRes] = await Promise.all([
+        apiClient.getTaxSummary(fy),
+        apiClient.listTaxRecords(fy),
+      ]);
+      setSummary(sumRes.data);
+      setRecords(recRes.data);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load tax summary.");
     }
@@ -487,8 +749,15 @@ export function TaxPanel({ currency }: { currency: string }) {
       <div className="grid gap-6 lg:grid-cols-3">
         <Panel
           title={`Indian tax summary (${fy})`}
-          subtitle="Old vs New regime comparison with versioned rule engine"
+          subtitle="Old vs New regime comparison with Sec 87A rebate, marginal relief & STCG/LTCG"
           className="lg:col-span-2"
+          action={
+            <Select value={fy} onChange={(e) => setFy(e.target.value)} className="h-8 w-32 text-xs">
+              <option value="FY2024-25">FY2024-25</option>
+              <option value="FY2025-26">FY2025-26</option>
+              <option value="FY2026-27">FY2026-27</option>
+            </Select>
+          }
         >
           {!summary ? (
             <SkeletonRows count={3} />
@@ -523,6 +792,8 @@ export function TaxPanel({ currency }: { currency: string }) {
             <FormField label="Record type" htmlFor="tax-type">
               <Select id="tax-type" value={recordType} onChange={(e) => setRecordType(e.target.value)}>
                 <option value="income_salary">Salary income</option>
+                <option value="capital_gain_stcg">STCG (u/s 111A · 20%)</option>
+                <option value="capital_gain_ltcg">LTCG (u/s 112A · 12.5% &gt; ₹1.25L)</option>
                 <option value="deduction_80c">Deduction 80C</option>
                 <option value="deduction_80d">Deduction 80D</option>
                 <option value="deduction_nps">NPS 80CCD(1B)</option>
@@ -563,6 +834,40 @@ export function TaxPanel({ currency }: { currency: string }) {
           </form>
         </Panel>
       </div>
+
+      <Panel
+        title={`Tax records (${records.length})`}
+        subtitle={`Saved entries for ${fy}`}
+        noPadding
+      >
+        {records.length === 0 ? (
+          <p className="p-5 text-xs" style={{ color: "var(--text-muted)" }}>
+            No tax records logged for {fy} yet.
+          </p>
+        ) : (
+          <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+            {records.map((rec) => (
+              <li
+                key={rec.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm"
+                style={{ borderColor: "var(--border)" }}
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium" style={{ color: "var(--text)" }}>
+                    {rec.title}
+                  </p>
+                  <p className="text-xs capitalize" style={{ color: "var(--text-muted)" }}>
+                    {rec.record_type.replaceAll("_", " ")}
+                  </p>
+                </div>
+                <span className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
+                  {fmt(rec.amount, rec.currency)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
     </div>
   );
 }

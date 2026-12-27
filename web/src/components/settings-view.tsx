@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { BellRing, Trash2 } from "lucide-react";
+import { BellRing, Download, Trash2 } from "lucide-react";
 import {
   apiClient,
   ApiError,
   type AccountResponse,
+  type AuditLogResponse,
   type PushDeviceResponse,
   type UserPreferences,
 } from "@/lib/api-client";
@@ -33,7 +34,44 @@ export function SettingsView({ accounts }: { accounts: AccountResponse[] }) {
   const [draft, setDraft] = useState<UserPreferences>(prefs);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [section, setSection] = useState<"preferences" | "push" | "ai">("preferences");
+  const [section, setSection] = useState<"preferences" | "push" | "ai" | "audit">("preferences");
+  const [auditLogs, setAuditLogs] = useState<AuditLogResponse[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  const loadAuditLogs = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      setAuditLogs((await apiClient.listAuditLogs(50)).data);
+    } catch {
+      toast.push({ tone: "error", message: "Could not load audit trail." });
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (section === "audit") void loadAuditLogs();
+  }, [section, loadAuditLogs]);
+
+  async function handleExportJson() {
+    setExporting(true);
+    try {
+      const res = await apiClient.exportGovernanceData();
+      const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `meridian-export-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.push({ tone: "success", message: "JSON backup downloaded." });
+    } catch {
+      toast.push({ tone: "error", message: "Export failed." });
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const [devices, setDevices] = useState<PushDeviceResponse[]>([]);
   const [permission, setPermission] = useState<string>("unsupported");
@@ -180,6 +218,7 @@ export function SettingsView({ accounts }: { accounts: AccountResponse[] }) {
             ["preferences", "Display & Alerts"],
             ["push", "Push & Devices"],
             ["ai", "AI Provider Keys (BYOK)"],
+            ["audit", "Data & Audit"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -201,6 +240,62 @@ export function SettingsView({ accounts }: { accounts: AccountResponse[] }) {
 
       {section === "ai" ? (
         <AISettingsPanel />
+      ) : section === "audit" ? (
+        <div className="space-y-6">
+          <Panel
+            title="Export your financial data"
+            subtitle="Download a complete, machine-readable JSON snapshot of your ledger and modules"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                Includes accounts, transactions, cards, subscriptions, budgets, bills, investments, loans, tax records, and insurance. Never includes API keys or passwords.
+              </p>
+              <Button
+                size="sm"
+                loading={exporting}
+                onClick={() => void handleExportJson()}
+                icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              >
+                Download JSON backup
+              </Button>
+            </div>
+          </Panel>
+
+          <Panel title={`Recent audit trail (${auditLogs.length})`} noPadding>
+            {auditLoading ? (
+              <p className="p-5 text-xs" style={{ color: "var(--text-muted)" }}>
+                Loading audit events…
+              </p>
+            ) : auditLogs.length === 0 ? (
+              <p className="p-5 text-xs" style={{ color: "var(--text-muted)" }}>
+                No audit events recorded yet.
+              </p>
+            ) : (
+              <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+                {auditLogs.map((log) => (
+                  <li
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs"
+                    style={{ borderColor: "var(--border)" }}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium" style={{ color: "var(--text)" }}>
+                        {log.action}
+                      </p>
+                      <p style={{ color: "var(--text-muted)" }}>
+                        {log.resource_type}
+                        {log.resource_id ? ` · ${log.resource_id.slice(0, 8)}` : ""}
+                      </p>
+                    </div>
+                    <span className="num-tabular" style={{ color: "var(--text-muted)" }}>
+                      {new Date(log.created_at).toLocaleString("en-IN")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Panel>
+        </div>
       ) : section === "push" ? (
         <div className="space-y-6">
           <Panel

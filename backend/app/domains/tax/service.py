@@ -22,6 +22,13 @@ _CAP_80C = Decimal("150000")
 _CAP_NPS_80CCD1B = Decimal("50000")
 _STD_DED_NEW = Decimal("75000")
 _STD_DED_OLD = Decimal("50000")
+_REBATE_87A_NEW_LIMIT = Decimal("1200000")
+_REBATE_87A_NEW_MAX = Decimal("60000")
+_REBATE_87A_OLD_LIMIT = Decimal("500000")
+_REBATE_87A_OLD_MAX = Decimal("12500")
+_STCG_111A_RATE = Decimal("0.20")
+_LTCG_112A_RATE = Decimal("0.125")
+_LTCG_112A_EXEMPTION = Decimal("125000")
 
 _NEW_SLABS: list[tuple[Decimal | None, Decimal]] = [
     (Decimal("400000"), Decimal("0.00")),
@@ -41,11 +48,11 @@ _OLD_SLABS: list[tuple[Decimal | None, Decimal]] = [
 ]
 
 
-def _compute_progressive_tax(
+def _compute_slab_tax_before_cess(
     taxable_income: Decimal, slabs: list[tuple[Decimal | None, Decimal]]
 ) -> Decimal:
     if taxable_income <= Decimal("0"):
-        return Decimal("0.0000")
+        return Decimal("0")
     remaining = taxable_income
     prev_limit = Decimal("0")
     tax = Decimal("0")
@@ -63,7 +70,36 @@ def _compute_progressive_tax(
             remaining -= chunk
             prev_limit = upper
 
-    total_with_cess = tax * (Decimal("1") + _CESS_RATE)
+    return tax
+
+
+def _compute_regime_tax(
+    taxable_income: Decimal,
+    *,
+    regime: str,
+    stcg: Decimal = Decimal("0"),
+    ltcg: Decimal = Decimal("0"),
+) -> Decimal:
+    slabs = _NEW_SLABS if regime == "new" else _OLD_SLABS
+    slab_tax = _compute_slab_tax_before_cess(taxable_income, slabs)
+
+    if regime == "new":
+        if taxable_income <= _REBATE_87A_NEW_LIMIT:
+            slab_tax = max(Decimal("0"), slab_tax - _REBATE_87A_NEW_MAX)
+        else:
+            # Section 87A marginal relief: tax on normal income cannot exceed excess over ₹12L
+            excess = taxable_income - _REBATE_87A_NEW_LIMIT
+            if slab_tax > excess:
+                slab_tax = excess
+    else:
+        if taxable_income <= _REBATE_87A_OLD_LIMIT:
+            slab_tax = max(Decimal("0"), slab_tax - _REBATE_87A_OLD_MAX)
+
+    stcg_tax = max(Decimal("0"), stcg) * _STCG_111A_RATE
+    ltcg_tax = max(Decimal("0"), ltcg - _LTCG_112A_EXEMPTION) * _LTCG_112A_RATE
+
+    total_before_cess = slab_tax + stcg_tax + ltcg_tax
+    total_with_cess = total_before_cess * (Decimal("1") + _CESS_RATE)
     return total_with_cess.quantize(SCALE, rounding=ROUND_HALF_EVEN)
 
 
@@ -193,15 +229,15 @@ async def get_tax_summary(
         gross_income - _STD_DED_OLD - allowed_80c - ded_80d - allowed_nps - hra,
     )
 
-    new_tax = _compute_progressive_tax(new_taxable, _NEW_SLABS)
-    old_tax = _compute_progressive_tax(old_taxable, _OLD_SLABS)
+    new_tax = _compute_regime_tax(new_taxable, regime="new", stcg=stcg, ltcg=ltcg)
+    old_tax = _compute_regime_tax(old_taxable, regime="old", stcg=stcg, ltcg=ltcg)
     recommended = "new" if new_tax <= old_tax else "old"
     best_tax = min(new_tax, old_tax)
     net_payable = max(Decimal("0"), best_tax - tds_paid).quantize(SCALE)
 
     return TaxSummaryResponse(
         financial_year=fy,
-        rule_version="IN-FY2025-26-v1",
+        rule_version="IN-FY2025-26-v2",
         gross_income=f"{gross_income.quantize(SCALE):.4f}",
         capital_gains_stcg=f"{stcg.quantize(SCALE):.4f}",
         capital_gains_ltcg=f"{ltcg.quantize(SCALE):.4f}",

@@ -16,7 +16,7 @@ import {
 } from "@/lib/api-client";
 import { clearTokens, getRefreshToken } from "@/lib/auth";
 import { formatMoney } from "@/lib/format";
-import { getLocalMeta } from "@/lib/local-db";
+import { getLocalMeta, type LocalOutboxRecord } from "@/lib/local-db";
 import { appMemoryCache } from "@/lib/memory-cache";
 import { PreferencesProvider, usePreferences } from "@/lib/preferences";
 import { useRealtimeSync } from "@/lib/realtime";
@@ -31,7 +31,9 @@ import { QuickActionsSheet, type QuickActionId } from "./quick-actions";
 import { TransactionDrawer } from "./transaction-drawer";
 import { TransactionsView } from "./transactions-view";
 import {
+  Badge,
   Button,
+  Drawer,
   EmptyState,
   ErrorBanner,
   ErrorBoundary,
@@ -161,6 +163,13 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [outboxDrawerOpen, setOutboxDrawerOpen] = useState(false);
+  const [outboxItems, setOutboxItems] = useState<LocalOutboxRecord[]>([]);
+
+  const openOutboxDrawer = useCallback(async () => {
+    setOutboxDrawerOpen(true);
+    setOutboxItems(await financeRepository.listOutboxItems());
+  }, []);
   const [accountDrawerOpen, setAccountDrawerOpen] = useState(false);
   const [txDrawerOpen, setTxDrawerOpen] = useState(false);
   const [txPresetType, setTxPresetType] = useState<TransactionType>("expense");
@@ -377,6 +386,13 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
 
+    const onAuthExpired = () => {
+      clearTokens();
+      appMemoryCache.clear();
+      void financeRepository.clearOnLogout().finally(() => onSignedOut());
+    };
+    window.addEventListener("pfcc:auth-expired", onAuthExpired);
+
     // Pause non-essential background work when hidden; refresh if returning after > 60s
     let hiddenAt: number | null = null;
     const onVisibility = () => {
@@ -394,9 +410,10 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      window.removeEventListener("pfcc:auth-expired", onAuthExpired);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [loadAll]);
+  }, [loadAll, onSignedOut]);
 
   const realtime = useRealtimeSync(true, () => {
     void loadAll();
@@ -497,15 +514,20 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
               Local outbox: {outboxCounts.pending} pending · {outboxCounts.failed} failed ·{" "}
               {outboxCounts.conflicts} conflicts
             </span>
-            <Button
-              size="sm"
-              variant="secondary"
-              loading={syncingOutbox}
-              onClick={() => void handleManualSync()}
-              icon={<RefreshCw className="h-3 w-3" />}
-            >
-              Sync now
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="ghost" onClick={() => void openOutboxDrawer()}>
+                Review queue
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={syncingOutbox}
+                onClick={() => void handleManualSync()}
+                icon={<RefreshCw className="h-3 w-3" />}
+              >
+                Sync now
+              </Button>
+            </div>
           </div>
         )}
 
@@ -592,7 +614,7 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
             <AnalyticsNotificationsPanel currency={user.base_currency} />
           )}
           {activeTab === "cards" && (
-            <CreditCardsPanel currency={user.base_currency} onChanged={loadAll} />
+            <CreditCardsPanel accounts={accounts} currency={user.base_currency} onChanged={loadAll} />
           )}
           {activeTab === "subscriptions" && (
             <SubscriptionsPanel currency={user.base_currency} />
@@ -605,7 +627,9 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
           )}
           {activeTab === "net_worth" && <NetWorthView currency={user.base_currency} />}
           {activeTab === "investments" && <InvestmentsPanel currency={user.base_currency} />}
-          {activeTab === "loans" && <LoansPanel currency={user.base_currency} onChanged={loadAll} />}
+          {activeTab === "loans" && (
+            <LoansPanel accounts={accounts} currency={user.base_currency} onChanged={loadAll} />
+          )}
           {activeTab === "goals" && <GoalsPanel accounts={accounts} currency={user.base_currency} />}
           {activeTab === "tax" && <TaxPanel currency={user.base_currency} />}
           {activeTab === "insurance" && <InsurancePanel currency={user.base_currency} />}
@@ -676,6 +700,85 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
         currency={user.base_currency}
         onExpandFullPage={() => setActiveTab("assistant")}
       />
+
+      <Drawer
+        open={outboxDrawerOpen}
+        title="Offline Outbox & Conflicts"
+        subtitle="Inspect, retry, or discard locally queued changes"
+        onClose={() => setOutboxDrawerOpen(false)}
+      >
+        {outboxItems.length === 0 ? (
+          <p className="text-sm" style={{ color: "var(--text-muted)" }}>
+            Your offline queue is clear.
+          </p>
+        ) : (
+          <ul className="space-y-3">
+            {outboxItems.map((item) => (
+              <li
+                key={item.id}
+                className="rounded-lg border p-3 text-xs"
+                style={{
+                  backgroundColor: "var(--surface-subtle)",
+                  borderColor: "var(--border)",
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold" style={{ color: "var(--text)" }}>
+                    {item.entity_type} · {item.operation}
+                  </span>
+                  <Badge
+                    tone={
+                      item.status === "CONFLICT" || item.status === "FAILED"
+                        ? "negative"
+                        : "warning"
+                    }
+                  >
+                    {item.status}
+                  </Badge>
+                </div>
+                {item.last_error && (
+                  <p className="mt-1" style={{ color: "var(--neg-text)" }}>
+                    {item.last_error}
+                  </p>
+                )}
+                <p className="num-tabular mt-1" style={{ color: "var(--text-muted)" }}>
+                  Retries: {item.retry_count} · {new Date(item.created_at).toLocaleString("en-IN")}
+                </p>
+                <div className="mt-2.5 flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      void (async () => {
+                        await financeRepository.retryOutboxItem(item);
+                        await financeRepository.runWebSyncCycle();
+                        setOutboxItems(await financeRepository.listOutboxItems());
+                        setOutboxCounts(await financeRepository.getOutboxSummary());
+                        await loadAll();
+                      })()
+                    }
+                  >
+                    Retry
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() =>
+                      void (async () => {
+                        await financeRepository.discardOutboxItem(item.id);
+                        setOutboxItems(await financeRepository.listOutboxItems());
+                        setOutboxCounts(await financeRepository.getOutboxSummary());
+                      })()
+                    }
+                  >
+                    Discard
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Drawer>
 
       {shortcutsOpen && (
         <div

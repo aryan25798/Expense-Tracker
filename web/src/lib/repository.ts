@@ -26,6 +26,7 @@ import { getAccessToken } from "./auth";
 import { API_BASE_URL } from "./env";
 import {
   clearUserLocalDatabase,
+  deleteOutboxItem,
   getOutboxSummary,
   listCachedAccounts,
   listCachedTransactions,
@@ -287,6 +288,17 @@ export const financeRepository = {
   getCachedAccounts: listCachedAccounts,
   getCachedTransactions: listCachedTransactions,
   getOutboxSummary,
+  listOutboxItems,
+  retryOutboxItem: async (item: LocalOutboxRecord): Promise<void> => {
+    await putOutboxItem({
+      ...item,
+      status: "PENDING",
+      next_retry_at: new Date().toISOString(),
+      last_error: null,
+      updated_at: new Date().toISOString(),
+    });
+  },
+  discardOutboxItem: deleteOutboxItem,
   syncAccountsCacheFromServer,
   syncTransactionsCacheFromServer,
   createTransactionLocalFirst,

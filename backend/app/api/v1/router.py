@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from app.api.v1.cron import router as cron_router
 from app.core.config import get_settings
 from app.domains.accounts.router import router as accounts_router
 from app.domains.agents.router import router as agents_router
@@ -59,6 +60,7 @@ router.include_router(governance_router)
 router.include_router(goals_router)
 router.include_router(preferences_router)
 router.include_router(search_router)
+router.include_router(cron_router)
 
 PLANNED_MODULES: list[dict[str, Any]] = [
     {"name": "auth", "phase": 1, "status": "active"},
