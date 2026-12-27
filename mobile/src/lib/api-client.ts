@@ -236,7 +236,36 @@ export interface AgentMessageResponse {
   role: string;
   content: string;
   execution_id: string | null;
+  sequence_number?: number;
+  client_message_id?: string | null;
+  request_id?: string | null;
+  parent_message_id?: string | null;
+  status?: string;
   created_at: string;
+}
+
+export interface MessageAcceptResponse {
+  user_message: AgentMessageResponse;
+  assistant_message: AgentMessageResponse;
+  execution_id: string;
+  request_id: string;
+  deduplicated: boolean;
+}
+
+export interface GenerationStatusResponse {
+  execution_id: string;
+  request_id: string | null;
+  status: string;
+  selected_agent: string;
+  error_message: string | null;
+  user_message: AgentMessageResponse | null;
+  assistant_message: AgentMessageResponse | null;
+}
+
+export interface GenerationCancelResponse {
+  execution_id: string;
+  status: string;
+  assistant_message: AgentMessageResponse | null;
 }
 
 export interface MemoryResponse {
@@ -537,6 +566,186 @@ export async function syncPush(
     method: "POST",
     accessToken,
     body: { items },
+  });
+}
+
+export interface ConversationDetailResponse {
+  conversation: ConversationResponse;
+  messages: AgentMessageResponse[];
+  has_more?: boolean;
+  total_messages?: number;
+  oldest_message_id?: string | null;
+}
+
+export interface ChatTurnResponse {
+  execution_id: string;
+  selected_agent: string;
+  status: string;
+  user_message: AgentMessageResponse;
+  assistant_message: AgentMessageResponse;
+}
+
+export async function listConversations(
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<ConversationResponse[]> {
+  return apiRequest<ConversationResponse[]>("/api/v1/agents/conversations", {
+    baseUrl,
+    accessToken,
+  });
+}
+
+export async function createConversation(
+  title: string,
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<ConversationResponse> {
+  return apiRequest<ConversationResponse>("/api/v1/agents/conversations", {
+    baseUrl,
+    method: "POST",
+    accessToken,
+    body: { title },
+  });
+}
+
+export async function getConversation(
+  conversationId: string,
+  accessToken: string,
+  opts?: { limit?: number; beforeId?: string },
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<ConversationDetailResponse> {
+  const params: string[] = [];
+  if (opts?.limit !== undefined) params.push(`limit=${encodeURIComponent(String(opts.limit))}`);
+  if (opts?.beforeId) params.push(`before_id=${encodeURIComponent(opts.beforeId)}`);
+  const suffix = params.length > 0 ? `?${params.join("&")}` : "";
+  return apiRequest<ConversationDetailResponse>(
+    `/api/v1/agents/conversations/${conversationId}${suffix}`,
+    {
+      baseUrl,
+      accessToken,
+    },
+  );
+}
+
+export async function acceptAgentMessage(
+  conversationId: string,
+  content: string,
+  opts: {
+    clientMessageId?: string;
+    requestId?: string;
+    pageContext?: Record<string, unknown>;
+  },
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<MessageAcceptResponse> {
+  return apiRequest<MessageAcceptResponse>(
+    `/api/v1/agents/conversations/${conversationId}/messages/accept`,
+    {
+      baseUrl,
+      method: "POST",
+      accessToken,
+      body: {
+        content,
+        ...(opts.pageContext ? { page_context: opts.pageContext } : {}),
+        ...(opts.clientMessageId ? { client_message_id: opts.clientMessageId } : {}),
+        ...(opts.requestId ? { request_id: opts.requestId } : {}),
+      },
+      timeoutMs: 12000,
+    },
+  );
+}
+
+export async function sendAgentMessage(
+  conversationId: string,
+  content: string,
+  pageContext: Record<string, unknown>,
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+  opts?: { clientMessageId?: string; requestId?: string },
+): Promise<ChatTurnResponse> {
+  return apiRequest<ChatTurnResponse>(
+    `/api/v1/agents/conversations/${conversationId}/messages`,
+    {
+      baseUrl,
+      method: "POST",
+      accessToken,
+      body: {
+        content,
+        page_context: pageContext,
+        ...(opts?.clientMessageId ? { client_message_id: opts.clientMessageId } : {}),
+        ...(opts?.requestId ? { request_id: opts.requestId } : {}),
+      },
+      timeoutMs: 45000,
+    },
+  );
+}
+
+export async function getGenerationStatus(
+  conversationId: string,
+  executionId: string,
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<GenerationStatusResponse> {
+  return apiRequest<GenerationStatusResponse>(
+    `/api/v1/agents/conversations/${conversationId}/generations/${executionId}`,
+    { baseUrl, accessToken },
+  );
+}
+
+export async function cancelGeneration(
+  conversationId: string,
+  executionId: string,
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<GenerationCancelResponse> {
+  return apiRequest<GenerationCancelResponse>(
+    `/api/v1/agents/conversations/${conversationId}/generations/${executionId}/cancel`,
+    { baseUrl, method: "POST", accessToken },
+  );
+}
+
+export interface PurgePreviewResponse {
+  confirmation_phrase: string;
+  total_records: number;
+  categories: Array<{ key: string; label: string; count: number; tables: string[] }>;
+  storage_object_count: number;
+  retained_notice: string[];
+  external_notice: string[];
+  backup_notice: string;
+}
+
+export interface PurgeJobResponse {
+  job_id: string;
+  status: string;
+  current_stage: string;
+  verification_passed: boolean;
+  stages: Array<{ stage: string; label: string; status: string; deleted_count: number; note?: string | null }>;
+  deleted_counts: Record<string, number>;
+  retained_summary: Record<string, unknown>;
+  error_message?: string | null;
+}
+
+export async function getPurgePreview(
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<PurgePreviewResponse> {
+  return apiRequest<PurgePreviewResponse>("/api/v1/account/purge/preview", {
+    baseUrl,
+    accessToken,
+  });
+}
+
+export async function executeAccountPurge(
+  payload: { password: string; confirmation_phrase: string; idempotency_key?: string },
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<PurgeJobResponse> {
+  return apiRequest<PurgeJobResponse>("/api/v1/account/purge", {
+    baseUrl,
+    method: "POST",
+    accessToken,
+    body: payload,
+    timeoutMs: 60000,
   });
 }
 

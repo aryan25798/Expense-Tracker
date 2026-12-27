@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -43,6 +45,9 @@ class AIMessage(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "ai_messages"
     __table_args__ = (
         Index("ix_ai_messages_conv_created", "conversation_id", "created_at"),
+        Index("ix_ai_messages_conv_seq", "conversation_id", "sequence_number"),
+        Index("ix_ai_messages_conv_client", "conversation_id", "client_message_id"),
+        Index("ix_ai_messages_conv_req", "conversation_id", "request_id"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -58,6 +63,15 @@ class AIMessage(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     execution_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    sequence_number: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    client_message_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    parent_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("ai_messages.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    status: Mapped[str] = mapped_column(String(24), default="completed", nullable=False)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSONType, default=dict, nullable=False)
 
 
@@ -67,6 +81,7 @@ class AIAgentExecution(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "ai_agent_executions"
     __table_args__ = (
         Index("ix_ai_executions_user_conv", "user_id", "conversation_id"),
+        Index("ix_ai_executions_conv_req", "conversation_id", "request_id"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -84,6 +99,12 @@ class AIAgentExecution(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     step_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     plan_summary: Mapped[str | None] = mapped_column(String(500), nullable=True)
     error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    user_message_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    assistant_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True
+    )
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AIToolCall(Base, UUIDPrimaryKeyMixin, TimestampMixin):

@@ -13,6 +13,7 @@ from app.core.errors import AppError
 from app.domains.accounts.service import list_accounts
 from app.domains.audit.service import record_audit_log
 from app.domains.auth.models import User
+from app.domains.purge.models import AccountPurgeTombstone
 from app.domains.sync.schemas import (
     SyncPullResponse,
     SyncPushAck,
@@ -36,6 +37,17 @@ async def process_sync_push(
 ) -> SyncPushResponse:
     """Ingest a batch of offline outbox mutations with per-item acks & conflict reporting."""
     user_id = user.id
+    tombstone = (
+        await session.execute(
+            select(AccountPurgeTombstone).where(AccountPurgeTombstone.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if tombstone is not None or getattr(user, "purge_status", "active") != "active":
+        raise AppError(
+            "This account has been purged. Local queued changes cannot be synced.",
+            code="ACCOUNT_PURGED",
+            status_code=410,
+        )
     results: list[SyncPushAck] = []
     acked_count = 0
     conflict_count = 0

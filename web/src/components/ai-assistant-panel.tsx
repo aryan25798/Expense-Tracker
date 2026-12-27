@@ -6,6 +6,8 @@ import {
   Brain,
   Check,
   CheckCircle2,
+  ChevronUp,
+  Copy,
   Layers,
   Loader2,
   MessageSquare,
@@ -13,19 +15,19 @@ import {
   RotateCcw,
   Send,
   ShieldCheck,
+  Square,
   Trash2,
 } from "lucide-react";
 import {
   apiClient,
   ApiError,
-  type AgentMessageResponse,
   type AgentSpecResponse,
   type AutomationApprovalResponse,
   type ConversationResponse,
   type MemoryResponse,
 } from "@/lib/api-client";
-import { getAccessToken } from "@/lib/auth";
-import { API_BASE_URL } from "@/lib/env";
+import { useConversationChat, type ChatMessageItem } from "@/lib/chat-store";
+import { MarkdownMessage } from "./ui/markdown-message";
 import { useBulkSelection } from "@/lib/use-bulk-selection";
 import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import {
@@ -67,13 +69,10 @@ export function AIAssistantPanel({
   const [conversations, setConversations] = useState<ConversationResponse[]>([]);
   const [approvals, setApprovals] = useState<AutomationApprovalResponse[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<AgentMessageResponse[]>([]);
   const [memories, setMemories] = useState<MemoryResponse[]>([]);
   const [prompt, setPrompt] = useState("");
-  const [lastPrompt, setLastPrompt] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const [timeline, setTimeline] = useState<TimelineStep[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [panelError, setPanelError] = useState<string | null>(null);
 
   const [confirmApproval, setConfirmApproval] = useState<AutomationApprovalResponse | null>(null);
   const [deciding, setDeciding] = useState(false);
@@ -84,19 +83,88 @@ export function AIAssistantPanel({
   const [convBulkOpen, setConvBulkOpen] = useState(false);
   const convSel = useBulkSelection(conversations.map((c) => c.id));
   const consumedPromptRef = useRef<string | null>(null);
-  const streamAbortRef = useRef<AbortController | null>(null);
-  const MAX_UI_MESSAGES = 100;
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Abort any in-flight SSE stream on unmount or conversation change
-  useEffect(() => {
-    return () => {
-      streamAbortRef.current?.abort();
-      streamAbortRef.current = null;
-    };
-  }, [activeConvId]);
+  const upsertStep = useCallback((key: string, label: string, status: TimelineStep["status"]) => {
+    setTimeline((prev) => {
+      const updated = prev.map((s) =>
+        s.status === "active" && s.key !== key ? { ...s, status: "done" as const } : s,
+      );
+      const idx = updated.findIndex((s) => s.key === key);
+      if (idx >= 0) {
+        updated[idx] = { key, label, status };
+        return updated;
+      }
+      return [...updated, { key, label, status }];
+    });
+  }, []);
+
+  const handleStageEvent = useCallback(
+    (evName: string, parsed: Record<string, unknown>) => {
+      if (evName === "stage") {
+        const node = String(parsed.node ?? "");
+        if (node === "queued") {
+          upsertStep("queued", "Queued behind earlier message", "active");
+        } else if (node === "load_context") {
+          upsertStep("load_context", "Loading your financial context", "active");
+        } else if (node === "route_and_plan") {
+          upsertStep("route_and_plan", "Planning", "active");
+        } else if (node === "execute_agent") {
+          const ag = String(parsed.agent ?? "specialist").replaceAll("_", " ");
+          upsertStep("execute_agent", `Running ${ag}`, "active");
+        }
+      } else if (evName === "tool_call") {
+        const tool = String(parsed.tool_name ?? "tool").replaceAll("_", " ");
+        const st = String(parsed.status ?? "ok");
+        upsertStep(
+          `tool_${tool}_${Date.now()}`,
+          `Tool: ${tool} (${st})`,
+          st === "error" ? "error" : "done",
+        );
+      } else if (evName === "message") {
+        upsertStep("verify", "Verifying result", "done");
+      } else if (evName === "done") {
+        setTimeline((prev) =>
+          prev.map((s) => ({ ...s, status: s.status === "error" ? "error" : "done" })),
+        );
+      }
+    },
+    [upsertStep],
+  );
+
+  const ensureConversation = useCallback(async (firstText: string) => {
+    const created = await apiClient.createConversation(firstText.slice(0, 60));
+    setConversations((prev) => [created.data, ...prev]);
+    setActiveConvId(created.data.id);
+    return created.data.id;
+  }, []);
+
+  const chat = useConversationChat({
+    conversationId: activeConvId,
+    onEnsureConversation: ensureConversation,
+    onStageEvent: handleStageEvent,
+    pageSize: 30,
+  });
+
+  const {
+    messages,
+    hasMore,
+    totalMessages,
+    loadingHistory,
+    isGenerating: sending,
+    error: chatError,
+    loadInitial,
+    loadEarlier,
+    sendMessage: enqueueMessage,
+    retryTurn,
+    regenerateTurn,
+    stopGeneration,
+    resetMessages,
+  } = chat;
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const loadBase = useCallback(async () => {
-    setError(null);
+    setPanelError(null);
     try {
       const [agentRes, convRes, memRes, apprRes] = await Promise.all([
         apiClient.listAgents(),
@@ -112,7 +180,7 @@ export function AIAssistantPanel({
         setActiveConvId(convRes.data[0].id);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to load AI Copilot.");
+      setPanelError(err instanceof ApiError ? err.message : "Failed to load AI Copilot.");
     }
   }, [activeConvId]);
 
@@ -122,174 +190,39 @@ export function AIAssistantPanel({
 
   useEffect(() => {
     if (!activeConvId) {
-      setMessages([]);
+      resetMessages();
       return;
     }
-    apiClient
-      .getConversation(activeConvId)
-      .then((res) => setMessages(res.data.messages.slice(-MAX_UI_MESSAGES)))
-      .catch((err) => setError(err instanceof ApiError ? err.message : "Failed to load messages."));
-  }, [activeConvId]);
+    resetMessages();
+    setTimeline([]);
+    void loadInitial(activeConvId);
+  }, [activeConvId, resetMessages, loadInitial]);
 
-  function upsertStep(key: string, label: string, status: TimelineStep["status"]) {
-    setTimeline((prev) => {
-      const updated = prev.map((s) =>
-        s.status === "active" && s.key !== key ? { ...s, status: "done" as const } : s,
-      );
-      const idx = updated.findIndex((s) => s.key === key);
-      if (idx >= 0) {
-        updated[idx] = { key, label, status };
-        return updated;
-      }
-      return [...updated, { key, label, status }];
-    });
-  }
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
+  }, [messages.length]);
 
   const sendPrompt = useCallback(
-    async (text: string) => {
+    (text: string) => {
       const clean = text.trim();
       if (!clean) return;
-      streamAbortRef.current?.abort();
-      const controller = new AbortController();
-      streamAbortRef.current = controller;
-      setSending(true);
-      setLastPrompt(clean);
-      setError(null);
-      setTimeline([{ key: "connect", label: "Connecting to orchestrator", status: "active" }]);
-
-      try {
-        let convId = activeConvId;
-        if (!convId) {
-          const created = await apiClient.createConversation(clean.slice(0, 60));
-          convId = created.data.id;
-          setConversations((prev) => [created.data, ...prev]);
-          setActiveConvId(convId);
-        }
-
-        setPrompt("");
-        const token = getAccessToken();
-        let gotMessageEvent = false;
-        let streamedOk = false;
-
-        if (token) {
-          const response = await fetch(
-            `${API_BASE_URL}/api/v1/agents/conversations/${convId}/messages/stream`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${token}`,
-                Accept: "text/event-stream",
-              },
-              body: JSON.stringify({ content: clean }),
-              signal: controller.signal,
-            },
-          );
-
-          if (response.ok && response.body) {
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = "";
-
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              buffer += decoder.decode(value, { stream: true });
-              const chunks = buffer.split("\n\n");
-              buffer = chunks.pop() ?? "";
-
-              for (const chunk of chunks) {
-                const lines = chunk.split("\n");
-                let evName = "message";
-                let dataRaw = "";
-                for (const line of lines) {
-                  if (line.startsWith("event:")) evName = line.slice(6).trim();
-                  if (line.startsWith("data:")) dataRaw += line.slice(5).trim();
-                }
-                if (!dataRaw) continue;
-                const parsed = JSON.parse(dataRaw) as Record<string, unknown>;
-
-                if (evName === "error") {
-                  const errMsg = String(parsed.message ?? "Agent execution failed.");
-                  upsertStep("error", errMsg, "error");
-                  throw new Error(errMsg);
-                }
-                if (evName === "stage") {
-                  const node = String(parsed.node ?? "");
-                  if (node === "load_context") {
-                    upsertStep("load_context", "Loading your financial context", "active");
-                  } else if (node === "route_and_plan") {
-                    upsertStep("route_and_plan", "Planning", "active");
-                  } else if (node === "execute_agent") {
-                    const ag = String(parsed.agent ?? "specialist").replaceAll("_", " ");
-                    upsertStep("execute_agent", `Running ${ag}`, "active");
-                  }
-                } else if (evName === "tool_call") {
-                  const tool = String(parsed.tool_name ?? "tool").replaceAll("_", " ");
-                  const st = String(parsed.status ?? "ok");
-                  upsertStep(
-                    `tool_${tool}_${Date.now()}`,
-                    `Tool: ${tool} (${st})`,
-                    st === "error" ? "error" : "done",
-                  );
-                } else if (evName === "message") {
-                  upsertStep("verify", "Verifying result", "done");
-                  const assistantMsg = parsed as unknown as AgentMessageResponse;
-                  if (assistantMsg && assistantMsg.id) {
-                    setMessages((prev) => [...prev, assistantMsg]);
-                    gotMessageEvent = true;
-                  }
-                } else if (evName === "done") {
-                  setTimeline((prev) => prev.map((s) => ({ ...s, status: s.status === "error" ? "error" : "done" })));
-                  streamedOk = true;
-                }
-              }
-            }
-
-            if (streamedOk && !gotMessageEvent) {
-              const refreshed = await apiClient.getConversation(convId);
-              setMessages(refreshed.data.messages.slice(-MAX_UI_MESSAGES));
-            } else if (gotMessageEvent) {
-              // Ensure user message is also present
-              const refreshed = await apiClient.getConversation(convId);
-              setMessages(refreshed.data.messages.slice(-MAX_UI_MESSAGES));
-            }
-          }
-        }
-
-        if (!streamedOk && !controller.signal.aborted) {
-          upsertStep("fallback", "Generating response", "active");
-          const turn = await apiClient.sendAgentMessage(convId, clean);
-          setMessages((prev) =>
-            [...prev, turn.data.user_message, turn.data.assistant_message].slice(-MAX_UI_MESSAGES),
-          );
-          upsertStep("fallback", "Completed", "done");
-        }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
-          return;
-        }
-        setError(err instanceof Error ? err.message : "Agent execution failed.");
-      } finally {
-        if (streamAbortRef.current === controller) {
-          streamAbortRef.current = null;
-          setSending(false);
-        }
-      }
+      setTimeline([{ key: "connect", label: "Accepted — processing", status: "active" }]);
+      const accepted = enqueueMessage(clean);
+      if (accepted) setPrompt("");
     },
-    [activeConvId],
+    [enqueueMessage],
   );
 
   useEffect(() => {
     if (initialPrompt && initialPrompt !== consumedPromptRef.current) {
       consumedPromptRef.current = initialPrompt;
       onInitialPromptConsumed?.();
-      void sendPrompt(initialPrompt);
+      sendPrompt(initialPrompt);
     }
   }, [initialPrompt, onInitialPromptConsumed, sendPrompt]);
 
   async function handleNewChat() {
-    setError(null);
+    setPanelError(null);
     setTimeline([]);
     try {
       const res = await apiClient.createConversation(
@@ -297,16 +230,16 @@ export function AIAssistantPanel({
       );
       setConversations((prev) => [res.data, ...prev]);
       setActiveConvId(res.data.id);
-      setMessages([]);
+      resetMessages();
       setSubTab("chat");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to create conversation.");
+      setPanelError(err instanceof ApiError ? err.message : "Failed to create conversation.");
     }
   }
 
-  async function handleSubmit(e: FormEvent) {
+  function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    await sendPrompt(prompt);
+    sendPrompt(prompt);
   }
 
   async function handleDecision(approval: AutomationApprovalResponse, decision: "approved" | "rejected") {
@@ -331,7 +264,7 @@ export function AIAssistantPanel({
 
   async function handleSaveMemory(e: FormEvent) {
     e.preventDefault();
-    setError(null);
+    setPanelError(null);
     try {
       await apiClient.saveMemory({ category: memCategory, key: memKey, content: memContent });
       setMemKey("");
@@ -339,7 +272,7 @@ export function AIAssistantPanel({
       setMemories((await apiClient.listMemories()).data);
       toast.push({ tone: "success", message: "Memory saved." });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save memory.");
+      setPanelError(err instanceof ApiError ? err.message : "Failed to save memory.");
     }
   }
 
@@ -348,13 +281,147 @@ export function AIAssistantPanel({
       await apiClient.deleteMemory(id);
       setMemories((prev) => prev.filter((m) => m.id !== id));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to delete memory.");
+      setPanelError(err instanceof ApiError ? err.message : "Failed to delete memory.");
     }
   }
 
+  const renderMessage = (m: ChatMessageItem) => {
+    const isUser = m.role === "user";
+    const meta = m.metadata;
+    const toolsCount = Number(meta.tool_call_count ?? meta.tools_executed ?? 0);
+    const hasVerifiedTools =
+      !isUser && (toolsCount > 0 || (Array.isArray(meta.tool_calls) && meta.tool_calls.length > 0));
+    return (
+      <div
+        key={m.localKey}
+        data-testid={isUser ? "panel-msg-user" : "panel-msg-assistant"}
+        data-status={m.status}
+        className={`flex flex-col ${isUser ? "items-end" : "items-start"} gap-1`}
+      >
+        <div
+          className="max-w-[85%] rounded-xl border px-4 py-3 text-sm leading-relaxed copilot-message-content"
+          style={{
+            backgroundColor: isUser ? "var(--accent)" : "var(--surface-subtle)",
+            color: isUser ? "var(--accent-fg)" : "var(--text)",
+            borderColor: isUser ? "transparent" : "var(--border)",
+          }}
+        >
+          {isUser ? (
+            <p className="whitespace-pre-wrap">{m.content}</p>
+          ) : m.content ? (
+            <div className="min-w-0">
+              <MarkdownMessage content={m.content} isStreaming={m.status === "streaming"} />
+              {m.status === "streaming" && (
+                <span
+                  aria-hidden="true"
+                  className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse align-middle rounded-sm"
+                  style={{ backgroundColor: "var(--accent)" }}
+                />
+              )}
+            </div>
+          ) : m.status === "queued" || m.status === "thinking" ? (
+            <span className="inline-flex items-center gap-2 text-xs" style={{ color: "var(--text-muted)" }}>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: "var(--accent)" }} />
+              {m.stageLabel ?? "Thinking…"}
+            </span>
+          ) : m.status === "cancelled" ? (
+            <span className="text-xs italic" style={{ color: "var(--text-muted)" }}>
+              Generation stopped.
+            </span>
+          ) : m.status === "failed" ? (
+            <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: "var(--neg-text)" }}>
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              {m.error ?? "Failed to generate response."}
+            </span>
+          ) : null}
+        </div>
+
+        {isUser && m.status === "sending" && (
+          <span className="px-1 text-[10px]" style={{ color: "var(--text-muted)" }}>
+            Sending…
+          </span>
+        )}
+        {isUser && m.status === "failed" && (
+          <button
+            type="button"
+            onClick={() => retryTurn(m.requestId)}
+            className="inline-flex items-center gap-1 px-1 text-xs font-semibold underline cursor-pointer"
+            style={{ color: "var(--accent)" }}
+          >
+            <RotateCcw className="h-3 w-3" />
+            Retry
+          </button>
+        )}
+        {!isUser && m.status === "completed" && (
+          <div className="flex flex-wrap items-center gap-2 px-1">
+            {hasVerifiedTools ? (
+              <Badge tone="positive">
+                <ShieldCheck className="mr-1 h-3 w-3" />
+                Verified from ledger
+              </Badge>
+            ) : (
+              <Badge>AI analysis — verify before acting</Badge>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof navigator !== "undefined" && navigator.clipboard) {
+                  void navigator.clipboard.writeText(m.content).then(() => {
+                    setCopiedId(m.localKey);
+                    window.setTimeout(() => setCopiedId(null), 1500);
+                  });
+                }
+              }}
+              className="inline-flex items-center gap-1 text-[11px] hover:opacity-80 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {copiedId === m.localKey ? (
+                <>
+                  <Check className="h-3 w-3" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  Copy
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => regenerateTurn(m.requestId)}
+              className="inline-flex items-center gap-1 text-[11px] hover:opacity-80 cursor-pointer"
+              style={{ color: "var(--text-muted)" }}
+            >
+              <RotateCcw className="h-3 w-3" />
+              Regenerate
+            </button>
+          </div>
+        )}
+        {!isUser && m.status === "cancelled" && m.content && (
+          <span className="px-1 text-[10px]" style={{ color: "var(--text-muted)" }}>
+            Stopped
+          </span>
+        )}
+        {!isUser && m.status === "failed" && (
+          <button
+            type="button"
+            onClick={() => retryTurn(m.requestId)}
+            className="inline-flex items-center gap-1 px-1 text-xs font-semibold underline cursor-pointer"
+            style={{ color: "var(--accent)" }}
+          >
+            <RotateCcw className="h-3 w-3" />
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const displayError = panelError || chatError;
+
   return (
     <div className="space-y-5">
-      {/* Pending Approvals Strip */}
       {approvals.length > 0 && (
         <Panel
           title={`Pending Approvals (${approvals.length})`}
@@ -393,14 +460,8 @@ export function AIAssistantPanel({
         </Panel>
       )}
 
-      {error && (
-        <ErrorBanner
-          message={error}
-          onRetry={lastPrompt ? () => void sendPrompt(lastPrompt) : undefined}
-        />
-      )}
+      {displayError && <ErrorBanner message={displayError} />}
 
-      {/* Sub-navigation tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           className="inline-flex rounded-lg border p-0.5"
@@ -442,7 +503,6 @@ export function AIAssistantPanel({
         </Button>
       </div>
 
-      {/* Chat Workspace */}
       {subTab === "chat" && (
         <div className="grid gap-5 lg:grid-cols-12">
           <div className="lg:col-span-4">
@@ -500,11 +560,30 @@ export function AIAssistantPanel({
           <div className="lg:col-span-8">
             <Panel
               title="Financial Copilot"
-              subtitle="Streaming multi-agent analysis backed by your real ledger"
+              subtitle="Instant optimistic messaging with streaming multi-agent analysis"
               noPadding
             >
               <div className="max-h-[520px] min-h-[340px] space-y-4 overflow-y-auto overscroll-contain p-5">
-                {messages.length === 0 ? (
+                {hasMore && (
+                  <div className="flex justify-center pb-1">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={loadingHistory}
+                      onClick={() => void loadEarlier()}
+                      icon={<ChevronUp className="h-3.5 w-3.5" />}
+                    >
+                      Load earlier ({Math.max(0, totalMessages - messages.length)})
+                    </Button>
+                  </div>
+                )}
+
+                {loadingHistory && messages.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 py-16 text-xs" style={{ color: "var(--text-muted)" }}>
+                    <Loader2 className="h-4 w-4 animate-spin" style={{ color: "var(--accent)" }} />
+                    <span>Loading messages…</span>
+                  </div>
+                ) : messages.length === 0 ? (
                   <div className="space-y-4 py-8 text-center">
                     <div
                       className="mx-auto flex h-10 w-10 items-center justify-center rounded-full"
@@ -525,8 +604,7 @@ export function AIAssistantPanel({
                         <button
                           key={p}
                           type="button"
-                          disabled={sending}
-                          onClick={() => void sendPrompt(p)}
+                          onClick={() => sendPrompt(p)}
                           className="rounded-lg border px-3 py-1.5 text-xs cursor-pointer"
                           style={{
                             backgroundColor: "var(--surface-subtle)",
@@ -540,47 +618,9 @@ export function AIAssistantPanel({
                     </div>
                   </div>
                 ) : (
-                  messages.map((m) => {
-                    const isUser = m.role === "user";
-                    const meta = (m.metadata_json ?? {}) as Record<string, unknown>;
-                    const toolsCount = Number(meta.tools_executed ?? 0);
-                    const hasVerifiedTools =
-                      !isUser &&
-                      (toolsCount > 0 ||
-                        (Array.isArray(meta.tool_calls) && meta.tool_calls.length > 0));
-                    return (
-                      <div
-                        key={m.id}
-                        className={`flex flex-col ${isUser ? "items-end" : "items-start"} gap-1`}
-                      >
-                        <div
-                          className="max-w-[85%] rounded-xl border px-4 py-3 text-sm leading-relaxed"
-                          style={{
-                            backgroundColor: isUser ? "var(--accent)" : "var(--surface-subtle)",
-                            color: isUser ? "var(--accent-fg)" : "var(--text)",
-                            borderColor: isUser ? "transparent" : "var(--border)",
-                          }}
-                        >
-                          <p className="whitespace-pre-wrap">{m.content}</p>
-                        </div>
-                        {!isUser && (
-                          <div className="flex items-center gap-1.5 px-1">
-                            {hasVerifiedTools ? (
-                              <Badge tone="positive">
-                                <ShieldCheck className="mr-1 h-3 w-3" />
-                                Verified from ledger
-                              </Badge>
-                            ) : (
-                              <Badge>AI analysis — verify before acting</Badge>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
+                  messages.map(renderMessage)
                 )}
 
-                {/* Live SSE Execution Timeline */}
                 {timeline.length > 0 && (
                   <div
                     className="space-y-1.5 rounded-xl border p-3 text-xs"
@@ -615,22 +655,11 @@ export function AIAssistantPanel({
                   </div>
                 )}
 
-                {error && lastPrompt && !sending && (
-                  <div className="flex justify-start">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => void sendPrompt(lastPrompt)}
-                      icon={<RotateCcw className="h-3.5 w-3.5" />}
-                    >
-                      Retry last prompt
-                    </Button>
-                  </div>
-                )}
+                <div ref={messagesEndRef} />
               </div>
 
               <form
-                onSubmit={(e) => void handleSubmit(e)}
+                onSubmit={handleSubmit}
                 className="flex items-center gap-2 border-t p-4"
                 style={{ borderColor: "var(--border)" }}
               >
@@ -639,11 +668,20 @@ export function AIAssistantPanel({
                   onChange={(e) => setPrompt(e.target.value)}
                   placeholder="Ask about balances, budgets, cash flow, or taxes…"
                   aria-label="Message AI Copilot"
-                  disabled={sending}
                 />
+                {sending && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={stopGeneration}
+                    aria-label="Stop generation"
+                    icon={<Square className="h-3 w-3 fill-current" />}
+                  >
+                    Stop
+                  </Button>
+                )}
                 <Button
                   type="submit"
-                  loading={sending}
                   disabled={!prompt.trim()}
                   icon={<Send className="h-3.5 w-3.5" />}
                 >

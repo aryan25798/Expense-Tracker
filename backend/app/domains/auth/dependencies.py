@@ -31,7 +31,14 @@ async def get_current_user(
     result = await session.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 
-    if user is None or not user.is_active:
+    if user is None:
+        raise UnauthorizedError("User account is invalid or inactive.", code="USER_INACTIVE")
+    if getattr(user, "purge_status", "active") != "active":
+        raise UnauthorizedError(
+            "This account has been purged or is pending deletion.",
+            code="ACCOUNT_PURGED",
+        )
+    if not user.is_active:
         raise UnauthorizedError("User account is invalid or inactive.", code="USER_INACTIVE")
 
     return user

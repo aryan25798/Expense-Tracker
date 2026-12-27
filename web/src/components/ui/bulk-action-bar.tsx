@@ -66,7 +66,7 @@ export function BulkActionToolbar({
     <div
       role="region"
       aria-label="Bulk actions"
-      className="sticky bottom-20 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 lg:bottom-4 lg:mr-32"
+      className="sticky bottom-20 z-30 mr-14 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 sm:mr-28 lg:bottom-4 lg:mr-32"
       style={{
         backgroundColor: "var(--nav-bg)",
         borderColor: "var(--nav-border)",

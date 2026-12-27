@@ -33,6 +33,8 @@ class ConversationResponse(BaseModel):
 class MessageCreateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
     page_context: dict[str, Any] | None = None
+    client_message_id: str | None = Field(default=None, max_length=128)
+    request_id: str | None = Field(default=None, max_length=128)
 
 
 class ToolCallResponse(BaseModel):
@@ -50,13 +52,45 @@ class MessageResponse(BaseModel):
     role: str
     content: str
     execution_id: uuid.UUID | None
+    sequence_number: int = 0
+    client_message_id: str | None = None
+    request_id: str | None = None
+    parent_message_id: uuid.UUID | None = None
+    status: str = "completed"
     metadata_json: dict[str, Any]
     created_at: datetime
+
+
+class MessageAcceptResponse(BaseModel):
+    user_message: MessageResponse
+    assistant_message: MessageResponse
+    execution_id: uuid.UUID
+    request_id: str
+    deduplicated: bool = False
+
+
+class GenerationStatusResponse(BaseModel):
+    execution_id: uuid.UUID
+    request_id: str | None = None
+    status: str
+    selected_agent: str
+    error_message: str | None = None
+    user_message: MessageResponse | None = None
+    assistant_message: MessageResponse | None = None
+
+
+class GenerationCancelResponse(BaseModel):
+    execution_id: uuid.UUID
+    status: str
+    assistant_message: MessageResponse | None = None
 
 
 class ConversationDetailResponse(BaseModel):
     conversation: ConversationResponse
     messages: list[MessageResponse]
+    has_more: bool = False
+    total_messages: int = 0
+    oldest_message_id: uuid.UUID | None = None
 
 
 class ChatTurnResponse(BaseModel):

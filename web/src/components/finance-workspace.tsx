@@ -176,6 +176,10 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
     useMemo(() => (accountsData?.accounts ?? []).map((a) => a.id), [accountsData]),
   );
 
+  const handleExpandCopilotFullPage = useCallback(() => {
+    setActiveTab("assistant");
+  }, []);
+
   const openOutboxDrawer = useCallback(async () => {
     setOutboxDrawerOpen(true);
     setOutboxItems(await financeRepository.listOutboxItems());
@@ -340,7 +344,11 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
       setActiveTab("documents");
       setPendingFocus("upload-statement-form");
     } else if (id === "ask_ai") {
-      setActiveTab("assistant");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("meridian:open-copilot"));
+      } else {
+        setActiveTab("assistant");
+      }
     }
   }, []);
 
@@ -402,6 +410,12 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
       void financeRepository.clearOnLogout().finally(() => onSignedOut());
     };
     window.addEventListener("pfcc:auth-expired", onAuthExpired);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "meridian:account-purged") {
+        onAuthExpired();
+      }
+    };
+    window.addEventListener("storage", onStorage);
 
     // Pause non-essential background work when hidden; refresh if returning after > 60s
     let hiddenAt: number | null = null;
@@ -421,6 +435,7 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("pfcc:auth-expired", onAuthExpired);
+      window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [loadAll, onSignedOut]);
@@ -724,7 +739,9 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
             <DocumentsPanel accounts={accounts} onImported={loadAll} />
           )}
           {activeTab === "automation" && <AutomationMCPPanel />}
-          {activeTab === "settings" && <SettingsView accounts={accounts} />}
+          {activeTab === "settings" && (
+            <SettingsView accounts={accounts} onAccountPurged={onSignedOut} />
+          )}
           {activeTab === "trash" && <TrashView onRestored={loadAll} />}
           {activeTab === "assistant" && (
             <AIAssistantPanel
@@ -745,8 +762,13 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
         }}
         onAction={handleQuickAction}
         onAskCopilot={(prompt) => {
-          setCopilotInitialPrompt(prompt);
-          setActiveTab("assistant");
+          if (activeTab === "assistant") {
+            setCopilotInitialPrompt(prompt);
+          } else if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("meridian:open-copilot", { detail: { prompt } }),
+            );
+          }
         }}
       />
 
@@ -785,8 +807,9 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
 
       <GlobalAIAssistant
         activeTab={activeTab}
+        userId={user.id}
         currency={user.base_currency}
-        onExpandFullPage={() => setActiveTab("assistant")}
+        onExpandFullPage={handleExpandCopilotFullPage}
       />
 
       <Drawer
@@ -889,6 +912,7 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
             </h2>
             <dl className="mt-3 space-y-2 text-sm">
               {[
+                ["Alt + A", "Open Ask AI Copilot"],
                 ["⌘K / Ctrl+K or /", "Search & command palette"],
                 ["E", "Add expense"],
                 ["I", "Add income"],

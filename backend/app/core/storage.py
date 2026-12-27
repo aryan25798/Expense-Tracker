@@ -155,3 +155,48 @@ async def delete_private_document(storage_key: str) -> bool:
             return response.status_code < 400
     except Exception:
         return False
+
+
+async def delete_private_documents(storage_keys: list[str]) -> dict[str, Any]:
+    """Delete a batch of private user storage objects and report honest results."""
+    clean_keys = [k.lstrip("/") for k in storage_keys if k and k.strip()]
+    if not clean_keys:
+        return {"configured": is_storage_configured(), "requested": 0, "deleted": 0, "failed": 0}
+    if not is_storage_configured():
+        return {
+            "configured": False,
+            "requested": len(clean_keys),
+            "deleted": 0,
+            "failed": 0,
+            "note": "Storage backend not configured; metadata rows deleted only.",
+        }
+
+    settings = get_settings()
+    base_url = settings.supabase_url.strip().rstrip("/")
+    bucket = settings.s3_bucket_name.strip()
+    url = f"{base_url}/storage/v1/object/{bucket}"
+    deleted = 0
+    failed = 0
+    batch_size = 50
+    for i in range(0, len(clean_keys), batch_size):
+        batch = clean_keys[i : i + batch_size]
+        try:
+            async with httpx.AsyncClient(timeout=STORAGE_TIMEOUT_SECONDS) as client:
+                response = await client.request(
+                    "DELETE",
+                    url,
+                    json={"prefixes": batch},
+                    headers=_storage_headers("application/json"),
+                )
+                if response.status_code < 400:
+                    deleted += len(batch)
+                else:
+                    failed += len(batch)
+        except Exception:
+            failed += len(batch)
+    return {
+        "configured": True,
+        "requested": len(clean_keys),
+        "deleted": deleted,
+        "failed": failed,
+    }

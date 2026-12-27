@@ -30,6 +30,7 @@ from app.domains.mcp.router import router as mcp_router
 from app.domains.net_worth.router import router as net_worth_router
 from app.domains.notifications.router import router as notifications_router
 from app.domains.preferences.router import router as preferences_router
+from app.domains.purge.router import router as purge_router
 from app.domains.search.router import router as search_router
 from app.domains.subscriptions.router import router as subscriptions_router
 from app.domains.sync.router import router as sync_router
@@ -65,6 +66,7 @@ router.include_router(search_router)
 router.include_router(cron_router)
 router.include_router(market_router)
 router.include_router(bulk_router)
+router.include_router(purge_router)
 
 PLANNED_MODULES: list[dict[str, Any]] = [
     {"name": "auth", "phase": 1, "status": "active"},

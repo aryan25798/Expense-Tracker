@@ -39,14 +39,17 @@ import {
 import {
   ApiError,
   DEFAULT_API_BASE_URL,
+  executeAccountPurge,
   executeBulkAction,
   fetchBackendHealth,
+  getPurgePreview,
   listTrash,
   loginMobile,
   purgeTrash,
   restoreTrash,
   type HealthResponse,
   type MobileTrashItem,
+  type PurgePreviewResponse,
 } from "./lib/api-client";
 import {
   formatBulkSummary,
@@ -54,6 +57,7 @@ import {
   selectAllIds,
   toggleSelection,
 } from "./lib/bulk-helpers";
+import { GlobalAICopilot } from "./components/GlobalAICopilot";
 import { subscribeMobileRealtimeSync, type MobileRealtimeStatus } from "./sync/realtime";
 import {
   bulkMarkLocalTombstones,
@@ -95,6 +99,7 @@ export default function App() {
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string>("");
   const [realtimeStatus, setRealtimeStatus] = useState<MobileRealtimeStatus>("disabled");
   const [appIsActive, setAppIsActive] = useState(AppState.currentState === "active");
 
@@ -119,6 +124,14 @@ export default function App() {
   const [confirmBulkVisible, setConfirmBulkVisible] = useState(false);
   const [trashItems, setTrashItems] = useState<MobileTrashItem[]>([]);
   const [trashLoading, setTrashLoading] = useState(false);
+
+  // Account Data Purge modal state
+  const [purgeVisible, setPurgeVisible] = useState(false);
+  const [purgePreview, setPurgePreview] = useState<PurgePreviewResponse | null>(null);
+  const [purgePassword, setPurgePassword] = useState("");
+  const [purgePhrase, setPurgePhrase] = useState("");
+  const [purgeBusy, setPurgeBusy] = useState(false);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
 
   // Hardware Android back button exits selection mode before leaving the app
   useEffect(() => {
@@ -199,6 +212,9 @@ export default function App() {
     const saved = await loadSecureSession();
     if (saved.accessToken) {
       setAccessToken(saved.accessToken);
+    }
+    if (saved.userId) {
+      setCurrentUserId(saved.userId);
     }
 
     try {
@@ -296,6 +312,7 @@ export default function App() {
         userId: tokens.user.id,
       });
       setAccessToken(tokens.access_token);
+      setCurrentUserId(tokens.user.id);
       setPassword("");
       setStatusMessage(`Signed in as ${tokens.user.display_name}`);
       if (db) {
@@ -358,6 +375,7 @@ export default function App() {
   async function handleSignOut() {
     await clearSecureSession();
     setAccessToken(null);
+    setCurrentUserId("");
     if (db) {
       await wipeAllUserData(db);
     }
@@ -994,6 +1012,37 @@ export default function App() {
                   </Pressable>
                 )}
               </View>
+
+              {accessToken && (
+                <View style={[styles.card, { borderColor: c.negativeText }]}>
+                  <Text style={[styles.sectionTitle, { color: c.negativeText }]}>
+                    Data &amp; Privacy — Delete All Account Data
+                  </Text>
+                  <Text style={styles.mutedText}>
+                    Permanently erase all financial records, documents, AI history, BYOK keys, and
+                    local device data. Requires password reauthentication and typing{" "}
+                    DELETE MY ACCOUNT DATA.
+                  </Text>
+                  <Pressable
+                    style={[styles.primaryBtn, { backgroundColor: c.negativeText }]}
+                    onPress={() => {
+                      setPurgeError(null);
+                      setPurgePassword("");
+                      setPurgePhrase("");
+                      setPurgeVisible(true);
+                      void getPurgePreview(accessToken, DEFAULT_API_BASE_URL)
+                        .then(setPurgePreview)
+                        .catch((err) =>
+                          setPurgeError(
+                            err instanceof Error ? err.message : "Could not load summary.",
+                          ),
+                        );
+                    }}
+                  >
+                    <Text style={styles.primaryBtnText}>Delete All Account Data</Text>
+                  </Pressable>
+                </View>
+              )}
             </>
           )}
         </ScrollView>
@@ -1031,6 +1080,112 @@ export default function App() {
           </View>
         </View>
       )}
+
+      {/* Account Purge Confirmation Modal */}
+      <Modal
+        visible={purgeVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !purgeBusy && setPurgeVisible(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(11,31,58,0.62)",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View style={styles.card}>
+            <Text style={[styles.sectionTitle, { color: c.negativeText }]}>
+              Delete All Account Data
+            </Text>
+            <Text style={styles.mutedText}>
+              {purgePreview
+                ? `Total records to remove: ${purgePreview.total_records} (${purgePreview.storage_object_count} storage object(s)). This cannot be undone.`
+                : "Loading account data summary…"}
+            </Text>
+            {purgeError ? <Text style={styles.errorText}>{purgeError}</Text> : null}
+            <Text style={styles.label}>Current password</Text>
+            <TextInput
+              style={styles.input}
+              secureTextEntry
+              value={purgePassword}
+              onChangeText={setPurgePassword}
+              placeholder="Enter current password"
+              placeholderTextColor={c.textMuted}
+            />
+            <Text style={styles.label}>Type DELETE MY ACCOUNT DATA</Text>
+            <TextInput
+              style={styles.input}
+              autoCapitalize="characters"
+              value={purgePhrase}
+              onChangeText={setPurgePhrase}
+              placeholder="DELETE MY ACCOUNT DATA"
+              placeholderTextColor={c.textMuted}
+            />
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 8 }}>
+              <Pressable
+                style={[styles.secondaryBtn, { flex: 1 }]}
+                disabled={purgeBusy}
+                onPress={() => setPurgeVisible(false)}
+              >
+                <Text style={[styles.secondaryBtnText, { color: c.text }]}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[
+                  styles.primaryBtn,
+                  {
+                    flex: 1,
+                    backgroundColor: c.negativeText,
+                    opacity:
+                      purgeBusy ||
+                      !purgePassword ||
+                      purgePhrase.trim() !== "DELETE MY ACCOUNT DATA"
+                        ? 0.45
+                        : 1,
+                  },
+                ]}
+                disabled={
+                  purgeBusy ||
+                  !purgePassword ||
+                  purgePhrase.trim() !== "DELETE MY ACCOUNT DATA"
+                }
+                onPress={() => {
+                  if (!accessToken) return;
+                  setPurgeBusy(true);
+                  setPurgeError(null);
+                  void executeAccountPurge(
+                    {
+                      password: purgePassword,
+                      confirmation_phrase: purgePhrase.trim(),
+                      idempotency_key: `mob-purge-${Date.now()}`,
+                    },
+                    accessToken,
+                    DEFAULT_API_BASE_URL,
+                  )
+                    .then(async () => {
+                      await clearSecureSession();
+                      if (db) await wipeAllUserData(db);
+                      setAccessToken(null);
+                      setCurrentUserId("");
+                      setPurgeVisible(false);
+                      setStatusMessage("Account data permanently deleted.");
+                    })
+                    .catch((err) =>
+                      setPurgeError(err instanceof Error ? err.message : "Purge failed."),
+                    )
+                    .finally(() => setPurgeBusy(false));
+                }}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {purgeBusy ? "Purging…" : "Delete all"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Confirmation Modal */}
       <Modal
@@ -1075,6 +1230,21 @@ export default function App() {
           </View>
         </View>
       </Modal>
+
+      {/* Global Floating Ask AI Pill & Responsive Chat Window */}
+      {accessToken && (
+        <GlobalAICopilot
+          activeTab={tab}
+          userId={currentUserId}
+          accessToken={accessToken}
+          db={db}
+          extraBottomOffset={
+            selectionMode && selectedIds.size > 0 && (tab === "ledger" || tab === "accounts")
+              ? 46
+              : 0
+          }
+        />
+      )}
 
       {/* Bottom Tab Navigation (>=44dp touch targets) */}
       <View style={styles.tabBar}>

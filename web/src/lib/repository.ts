@@ -8,6 +8,7 @@
 
 import {
   apiClient,
+  tryRefreshTokens,
   type AccountResponse,
   type TransactionType,
 } from "./api-client";
@@ -189,22 +190,37 @@ export async function runWebSyncCycle(): Promise<WebSyncCycleResult> {
   let conflicts = 0;
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/v1/sync/push`, {
+    const pushPayload = JSON.stringify({
+      items: due.map((item) => ({
+        client_mutation_id: item.id,
+        idempotency_key: item.idempotency_key,
+        entity_type: item.entity_type,
+        operation: item.operation,
+        payload: item.payload,
+      })),
+    });
+    let response = await fetch(`${API_BASE_URL}/api/v1/sync/push`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${accessToken}`,
       },
-      body: JSON.stringify({
-        items: due.map((item) => ({
-          client_mutation_id: item.id,
-          idempotency_key: item.idempotency_key,
-          entity_type: item.entity_type,
-          operation: item.operation,
-          payload: item.payload,
-        })),
-      }),
+      body: pushPayload,
     });
+    if (response.status === 401) {
+      const refreshed = await tryRefreshTokens();
+      const freshToken = getAccessToken();
+      if (refreshed && freshToken) {
+        response = await fetch(`${API_BASE_URL}/api/v1/sync/push`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${freshToken}`,
+          },
+          body: pushPayload,
+        });
+      }
+    }
 
     if (!response.ok) {
       for (const item of due) {

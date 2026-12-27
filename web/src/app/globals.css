@@ -411,28 +411,118 @@ textarea {
 }
 
 /* Global Copilot responsive sizing (deterministic cascade across breakpoints) */
+.copilot-panel,
+.copilot-panel-expanded {
+  height: 100vh;
+  height: var(--copilot-vvh, 100dvh);
+  top: var(--copilot-vvt, 0px);
+}
+
+@media (min-width: 768px) and (max-width: 1023px) {
+  .copilot-panel,
+  .copilot-panel-expanded {
+    width: min(440px, 92vw);
+    height: 100vh;
+    height: var(--copilot-vvh, 100dvh);
+    top: var(--copilot-vvt, 0px);
+  }
+}
+
 @media (min-width: 1024px) {
   .copilot-panel {
-    width: 390px;
-    height: min(640px, calc(100vh - 5.5rem));
+    top: auto;
+    width: min(400px, calc(100vw - 2rem));
+    height: min(620px, calc(100dvh - 5rem));
     max-width: none;
   }
   .copilot-panel-expanded {
-    width: min(620px, calc(100vw - 18rem));
-    height: min(780px, calc(100vh - 4.5rem));
+    top: auto;
+    width: min(600px, calc(100vw - 18rem));
+    height: min(760px, calc(100dvh - 4rem));
     max-width: none;
   }
 }
 
 @media (min-width: 1440px) {
   .copilot-panel {
-    width: 430px;
-    height: min(680px, calc(100vh - 5.5rem));
+    width: min(440px, calc(100vw - 2rem));
+    height: min(680px, calc(100dvh - 5rem));
   }
   .copilot-panel-expanded {
-    width: 640px;
-    height: min(820px, calc(100vh - 4.5rem));
+    width: min(660px, calc(100vw - 18rem));
+    height: min(820px, calc(100dvh - 4rem));
   }
+}
+
+@media (min-width: 1024px) and (max-height: 540px) {
+  .copilot-panel,
+  .copilot-panel-expanded {
+    height: calc(100dvh - 1.5rem);
+  }
+}
+
+.copilot-message-content {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+
+.copilot-code-block {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Syntax highlighting tokens for ChatGPT/Claude-grade Markdown code blocks */
+.meridian-markdown .hljs-keyword,
+.meridian-markdown .hljs-selector-tag,
+.meridian-markdown .hljs-literal,
+.meridian-markdown .hljs-built_in {
+  color: #1d4ed8;
+  font-weight: 500;
+}
+.meridian-markdown .hljs-string,
+.meridian-markdown .hljs-attr,
+.meridian-markdown .hljs-template-string {
+  color: #047857;
+}
+.meridian-markdown .hljs-number,
+.meridian-markdown .hljs-symbol {
+  color: #b45309;
+}
+.meridian-markdown .hljs-comment,
+.meridian-markdown .hljs-quote {
+  color: #64748b;
+  font-style: italic;
+}
+.meridian-markdown .hljs-title,
+.meridian-markdown .hljs-function {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+:root[data-theme="dark"] .meridian-markdown .hljs-keyword,
+:root[data-theme="dark"] .meridian-markdown .hljs-selector-tag,
+:root[data-theme="dark"] .meridian-markdown .hljs-literal,
+:root[data-theme="dark"] .meridian-markdown .hljs-built_in {
+  color: #93c5fd;
+}
+:root[data-theme="dark"] .meridian-markdown .hljs-string,
+:root[data-theme="dark"] .meridian-markdown .hljs-attr,
+:root[data-theme="dark"] .meridian-markdown .hljs-template-string {
+  color: #6ee7b7;
+}
+:root[data-theme="dark"] .meridian-markdown .hljs-number,
+:root[data-theme="dark"] .meridian-markdown .hljs-symbol {
+  color: #fcd34d;
+}
+:root[data-theme="dark"] .meridian-markdown .hljs-comment,
+:root[data-theme="dark"] .meridian-markdown .hljs-quote {
+  color: #8fa1bc;
+}
+:root[data-theme="dark"] .meridian-markdown .hljs-title,
+:root[data-theme="dark"] .meridian-markdown .hljs-function {
+  color: #f8fafc;
 }
 
 @media (prefers-reduced-motion: reduce) {

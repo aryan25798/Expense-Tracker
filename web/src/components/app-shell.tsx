@@ -591,7 +591,7 @@ export function AppShell({
         {/* Scrollable Workspace Content */}
         <main
           id="main-content"
-          className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-5 sm:px-6 lg:pb-24"
+          className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-5 sm:px-6 lg:pb-24"
         >
           {children}
         </main>
@@ -600,7 +600,7 @@ export function AppShell({
       {/* Fixed Mobile Bottom Tab Bar (< 1024px) */}
       <nav
         aria-label="Mobile quick navigation"
-        className="fixed inset-x-0 bottom-0 z-20 grid h-16 grid-cols-5 border-t lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 grid min-h-16 grid-cols-5 border-t pb-[env(safe-area-inset-bottom)] lg:hidden"
         style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
       >
         {(

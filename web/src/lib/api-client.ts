@@ -580,13 +580,45 @@ export interface AgentMessageResponse {
   role: string;
   content: string;
   execution_id: string | null;
+  sequence_number?: number;
+  client_message_id?: string | null;
+  request_id?: string | null;
+  parent_message_id?: string | null;
+  status?: string;
   metadata_json: Record<string, unknown>;
   created_at: string;
+}
+
+export interface MessageAcceptResponse {
+  user_message: AgentMessageResponse;
+  assistant_message: AgentMessageResponse;
+  execution_id: string;
+  request_id: string;
+  deduplicated: boolean;
+}
+
+export interface GenerationStatusResponse {
+  execution_id: string;
+  request_id: string | null;
+  status: string;
+  selected_agent: string;
+  error_message: string | null;
+  user_message: AgentMessageResponse | null;
+  assistant_message: AgentMessageResponse | null;
+}
+
+export interface GenerationCancelResponse {
+  execution_id: string;
+  status: string;
+  assistant_message: AgentMessageResponse | null;
 }
 
 export interface ConversationDetailResponse {
   conversation: ConversationResponse;
   messages: AgentMessageResponse[];
+  has_more?: boolean;
+  total_messages?: number;
+  oldest_message_id?: string | null;
 }
 
 export interface ChatTurnResponse {
@@ -907,7 +939,7 @@ function notifyAuthExpired(): void {
   }
 }
 
-async function tryRefreshTokens(): Promise<boolean> {
+export async function tryRefreshTokens(): Promise<boolean> {
   if (refreshInFlight) {
     return refreshInFlight;
   }
@@ -1012,6 +1044,10 @@ export async function apiFetch<T>(
         if (errBody.error?.message) message = errBody.error.message;
       } catch {
         // Keep generic HTTP error message if response is non-JSON.
+      }
+      if (code === "ACCOUNT_PURGED") {
+        clearTokens();
+        notifyAuthExpired();
       }
       throw new ApiError(response.status, code, message, echoedCid);
     }
@@ -1128,7 +1164,11 @@ export const apiClient = {
   listTransactionReceipts: (transactionId: string) =>
     apiFetch<DocumentResponse[]>(`/api/v1/transactions/${transactionId}/receipts`, { auth: true }),
 
-  attachTransactionReceipt: async (transactionId: string, file: File): Promise<DocumentResponse> => {
+  attachTransactionReceipt: async (
+    transactionId: string,
+    file: File,
+    _retried = false,
+  ): Promise<DocumentResponse> => {
     const token = getAccessToken();
     const form = new FormData();
     form.append("file", file);
@@ -1137,6 +1177,12 @@ export const apiClient = {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       body: form,
     });
+    if (res.status === 401 && !_retried) {
+      const refreshed = await tryRefreshTokens();
+      if (refreshed) {
+        return apiClient.attachTransactionReceipt(transactionId, file, true);
+      }
+    }
     if (!res.ok) {
       let msg = `Receipt upload failed (${res.status}).`;
       try {
@@ -1507,20 +1553,68 @@ export const apiClient = {
       auth: true,
     }),
 
-  getConversation: (id: string) =>
-    apiFetch<ConversationDetailResponse>(`/api/v1/agents/conversations/${id}`, { auth: true }),
+  getConversation: (id: string, opts?: { limit?: number; beforeId?: string }) => {
+    const qs = new URLSearchParams();
+    if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+    if (opts?.beforeId) qs.set("before_id", opts.beforeId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiFetch<ConversationDetailResponse>(`/api/v1/agents/conversations/${id}${suffix}`, {
+      auth: true,
+    });
+  },
+
+  acceptAgentMessage: (
+    conversationId: string,
+    content: string,
+    opts?: {
+      pageContext?: Record<string, unknown>;
+      clientMessageId?: string;
+      requestId?: string;
+    },
+  ) =>
+    apiFetch<MessageAcceptResponse>(`/api/v1/agents/conversations/${conversationId}/messages/accept`, {
+      method: "POST",
+      body: {
+        content,
+        ...(opts?.pageContext ? { page_context: opts.pageContext } : {}),
+        ...(opts?.clientMessageId ? { client_message_id: opts.clientMessageId } : {}),
+        ...(opts?.requestId ? { request_id: opts.requestId } : {}),
+      },
+      auth: true,
+    }),
 
   sendAgentMessage: (
     conversationId: string,
     content: string,
     pageContext?: Record<string, unknown>,
+    opts?: {
+      clientMessageId?: string;
+      requestId?: string;
+    },
   ) =>
     apiFetch<ChatTurnResponse>(`/api/v1/agents/conversations/${conversationId}/messages`, {
       method: "POST",
-      body: pageContext ? { content, page_context: pageContext } : { content },
+      body: {
+        content,
+        ...(pageContext ? { page_context: pageContext } : {}),
+        ...(opts?.clientMessageId ? { client_message_id: opts.clientMessageId } : {}),
+        ...(opts?.requestId ? { request_id: opts.requestId } : {}),
+      },
       auth: true,
       timeoutMs: 60000,
     }),
+
+  getGenerationStatus: (conversationId: string, executionId: string) =>
+    apiFetch<GenerationStatusResponse>(
+      `/api/v1/agents/conversations/${conversationId}/generations/${executionId}`,
+      { auth: true },
+    ),
+
+  cancelGeneration: (conversationId: string, executionId: string) =>
+    apiFetch<GenerationCancelResponse>(
+      `/api/v1/agents/conversations/${conversationId}/generations/${executionId}/cancel`,
+      { method: "POST", auth: true },
+    ),
 
   listMemories: () => apiFetch<MemoryResponse[]>("/api/v1/agents/memories", { auth: true }),
 
@@ -1539,7 +1633,11 @@ export const apiClient = {
   getDocument: (id: string) =>
     apiFetch<DocumentDetailResponse>(`/api/v1/documents/${id}`, { auth: true }),
 
-  uploadDocument: async (file: File, category = "bank_statement"): Promise<DocumentDetailResponse> => {
+  uploadDocument: async (
+    file: File,
+    category = "bank_statement",
+    _retried = false,
+  ): Promise<DocumentDetailResponse> => {
     const form = new FormData();
     form.append("file", file);
     form.append("document_category", category);
@@ -1553,6 +1651,12 @@ export const apiClient = {
       },
       body: form,
     });
+    if (res.status === 401 && !_retried) {
+      const refreshed = await tryRefreshTokens();
+      if (refreshed) {
+        return apiClient.uploadDocument(file, category, true);
+      }
+    }
     if (!res.ok) {
       let message = `Upload failed (${res.status}).`;
       let code = "UPLOAD_ERROR";
@@ -1841,4 +1945,60 @@ export const apiClient = {
     if (filters?.min_amount) qs.set("min_amount", filters.min_amount);
     return apiFetch<GlobalSearchResponse>(`/api/v1/search?${qs.toString()}`, { auth: true });
   },
+
+  getPurgePreview: () =>
+    apiFetch<PurgePreviewResponse>("/api/v1/account/purge/preview", { auth: true }),
+
+  executeAccountPurge: (payload: {
+    password: string;
+    confirmation_phrase: string;
+    idempotency_key?: string;
+  }) =>
+    apiFetch<PurgeJobResponse>("/api/v1/account/purge", {
+      method: "POST",
+      auth: true,
+      body: payload,
+      timeoutMs: 60000,
+    }),
+
+  getPurgeJob: (jobId: string) =>
+    apiFetch<PurgeJobResponse>(`/api/v1/account/purge/${jobId}`, { auth: true }),
 };
+
+export interface PurgeCategoryCount {
+  key: string;
+  label: string;
+  count: number;
+  tables: string[];
+}
+
+export interface PurgePreviewResponse {
+  confirmation_phrase: string;
+  total_records: number;
+  categories: PurgeCategoryCount[];
+  storage_object_count: number;
+  retained_notice: string[];
+  external_notice: string[];
+  backup_notice: string;
+}
+
+export interface PurgeStageResult {
+  stage: string;
+  label: string;
+  status: string;
+  deleted_count: number;
+  note?: string | null;
+}
+
+export interface PurgeJobResponse {
+  job_id: string;
+  status: string;
+  current_stage: string;
+  verification_passed: boolean;
+  stages: PurgeStageResult[];
+  deleted_counts: Record<string, number>;
+  retained_summary: Record<string, unknown>;
+  error_message?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -21,6 +22,7 @@ from app.domains.ai_gateway.adapters import (
     PROVIDER_CATALOG,
     CompletionRequest,
     CompletionResponse,
+    DeltaCallback,
     ProviderAdapterError,
     estimate_cost_usd,
     find_model_spec,
@@ -448,6 +450,130 @@ async def complete_with_gateway(
             )
             await session.commit()
             if not exc.retryable:
+                break
+
+    raise ServiceUnavailableError(
+        last_error.message if last_error else "No AI provider available.",
+        code=last_error.code if last_error else "PROVIDER_UNAVAILABLE",
+    )
+
+
+async def stream_complete_with_gateway(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    request: CompletionRequest,
+    agent_name: str | None = None,
+    on_delta: DeltaCallback | None = None,
+    cancel_event: asyncio.Event | None = None,
+) -> CompletionResponse:
+    """Streaming counterpart of complete_with_gateway with failover and usage logging."""
+    prefs = await get_preferences(session, user_id=user_id)
+    primary_provider = AIProvider(prefs.preferred_provider)
+    primary_model = prefs.preferred_model
+
+    if agent_name and agent_name in prefs.agent_model_overrides:
+        override = prefs.agent_model_overrides[agent_name]
+        primary_provider = AIProvider(override["provider"])
+        primary_model = override["model"]
+
+    candidates: list[tuple[AIProvider, str]] = [(primary_provider, primary_model)]
+    if prefs.fallback_provider and prefs.fallback_model:
+        fb = (AIProvider(prefs.fallback_provider), prefs.fallback_model)
+        if fb != candidates[0]:
+            candidates.append(fb)
+
+    last_error: ProviderAdapterError | None = None
+    for provider, model in candidates:
+        if cancel_event is not None and cancel_event.is_set():
+            raise asyncio.CancelledError("Generation cancelled by user")
+        try:
+            _cred, api_key = await _decrypt_user_key(session, user_id=user_id, provider=provider)
+        except NotFoundError:
+            last_error = ProviderAdapterError(
+                "CREDENTIAL_NOT_FOUND",
+                f"No API key configured for '{provider.value}'.",
+                retryable=True,
+            )
+            continue
+
+        adapter = get_adapter(provider)
+        scoped_req = CompletionRequest(
+            model=model,
+            messages=request.messages,
+            system_prompt=request.system_prompt,
+            tools=request.tools,
+            temperature=request.temperature,
+            max_tokens=request.max_tokens,
+        )
+        emitted_any = False
+
+        async def _guarded_delta(chunk: str) -> None:
+            nonlocal emitted_any
+            emitted_any = True
+            if on_delta is not None:
+                await on_delta(chunk)
+
+        try:
+            resp = await adapter.stream_complete(
+                api_key,
+                scoped_req,
+                on_delta=_guarded_delta,
+                cancel_event=cancel_event,
+            )
+            cost = estimate_cost_usd(provider, model, resp.input_tokens, resp.output_tokens)
+            session.add(
+                AIUsageLog(
+                    user_id=user_id,
+                    provider=provider.value,
+                    model=model,
+                    agent_name=agent_name,
+                    input_tokens=resp.input_tokens,
+                    output_tokens=resp.output_tokens,
+                    total_tokens=resp.input_tokens + resp.output_tokens,
+                    estimated_cost_usd=cost,
+                    latency_ms=resp.latency_ms,
+                    status="ok",
+                )
+            )
+            await session.commit()
+            return resp
+        except asyncio.CancelledError:
+            session.add(
+                AIUsageLog(
+                    user_id=user_id,
+                    provider=provider.value,
+                    model=model,
+                    agent_name=agent_name,
+                    input_tokens=0,
+                    output_tokens=0,
+                    total_tokens=0,
+                    estimated_cost_usd=Decimal("0.000000"),
+                    latency_ms=0,
+                    status="cancelled",
+                )
+            )
+            await session.commit()
+            raise
+        except ProviderAdapterError as exc:
+            last_error = exc
+            session.add(
+                AIUsageLog(
+                    user_id=user_id,
+                    provider=provider.value,
+                    model=model,
+                    agent_name=agent_name,
+                    input_tokens=0,
+                    output_tokens=0,
+                    total_tokens=0,
+                    estimated_cost_usd=Decimal("0.000000"),
+                    latency_ms=0,
+                    status="error",
+                    error_code=exc.code,
+                )
+            )
+            await session.commit()
+            if emitted_any or not exc.retryable:
                 break
 
     raise ServiceUnavailableError(

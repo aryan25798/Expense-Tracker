@@ -11,6 +11,7 @@ import {
   type UserPreferences,
 } from "@/lib/api-client";
 import { usePreferences } from "@/lib/preferences";
+import { AccountPurgeModal } from "./account-purge-modal";
 import { AISettingsPanel } from "./ai-settings-panel";
 import { ThemeToggle } from "./theme-toggle";
 import { Badge, Button, ErrorBanner, FormField, Input, Panel, Select } from "./ui/primitives";
@@ -27,7 +28,13 @@ function urlBase64ToUint8Array(base64String: string): ArrayBuffer {
   return out.buffer as ArrayBuffer;
 }
 
-export function SettingsView({ accounts }: { accounts: AccountResponse[] }) {
+export function SettingsView({
+  accounts,
+  onAccountPurged,
+}: {
+  accounts: AccountResponse[];
+  onAccountPurged?: () => void;
+}) {
   const { prefs, update } = usePreferences();
   const toast = useToast();
 
@@ -38,6 +45,7 @@ export function SettingsView({ accounts }: { accounts: AccountResponse[] }) {
   const [auditLogs, setAuditLogs] = useState<AuditLogResponse[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [purgeModalOpen, setPurgeModalOpen] = useState(false);
 
   const loadAuditLogs = useCallback(async () => {
     setAuditLoading(true);
@@ -218,7 +226,7 @@ export function SettingsView({ accounts }: { accounts: AccountResponse[] }) {
             ["preferences", "Display & Alerts"],
             ["push", "Push & Devices"],
             ["ai", "AI Provider Keys (BYOK)"],
-            ["audit", "Data & Audit"],
+            ["audit", "Data & Privacy"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -295,6 +303,36 @@ export function SettingsView({ accounts }: { accounts: AccountResponse[] }) {
               </ul>
             )}
           </Panel>
+
+          <Panel
+            title="Danger Zone — Delete All Account Data"
+            subtitle="Permanently erase your account, financial records, uploads, AI history, and BYOK keys"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="max-w-xl text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Requires password reauthentication and typing{" "}
+                <strong className="font-code">DELETE MY ACCOUNT DATA</strong>. Local browser and
+                mobile caches are wiped upon completion.
+              </p>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => setPurgeModalOpen(true)}
+                icon={<Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              >
+                Delete All Account Data
+              </Button>
+            </div>
+          </Panel>
+
+          <AccountPurgeModal
+            open={purgeModalOpen}
+            onClose={() => setPurgeModalOpen(false)}
+            onPurged={() => {
+              setPurgeModalOpen(false);
+              onAccountPurged?.();
+            }}
+          />
         </div>
       ) : section === "push" ? (
         <div className="space-y-6">
@@ -416,6 +454,36 @@ export function SettingsView({ accounts }: { accounts: AccountResponse[] }) {
               </ul>
             )}
           </Panel>
+
+          <Panel
+            title="Danger Zone — Delete All Account Data"
+            subtitle="Permanently erase your account, financial records, uploads, AI history, and BYOK keys"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="max-w-xl text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Requires password reauthentication and typing{" "}
+                <strong className="font-code">DELETE MY ACCOUNT DATA</strong>. Local browser and
+                mobile caches are wiped upon completion.
+              </p>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => setPurgeModalOpen(true)}
+                icon={<Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />}
+              >
+                Delete All Account Data
+              </Button>
+            </div>
+          </Panel>
+
+          <AccountPurgeModal
+            open={purgeModalOpen}
+            onClose={() => setPurgeModalOpen(false)}
+            onPurged={() => {
+              setPurgeModalOpen(false);
+              onAccountPurged?.();
+            }}
+          />
         </div>
       ) : (
         <div className="space-y-6">

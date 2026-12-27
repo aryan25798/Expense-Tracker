@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, Protocol
@@ -11,6 +13,8 @@ from typing import Any, Protocol
 import httpx
 
 from app.domains.ai_gateway.models import AIProvider
+
+DeltaCallback = Callable[[str], Awaitable[None]]
 
 _COST_SCALE = Decimal("0.000001")
 _PER_MILLION = Decimal("1000000")
@@ -169,6 +173,15 @@ class AIProviderAdapter(Protocol):
 
     async def complete(self, api_key: str, request: CompletionRequest) -> CompletionResponse: ...
 
+    async def stream_complete(
+        self,
+        api_key: str,
+        request: CompletionRequest,
+        *,
+        on_delta: DeltaCallback | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> CompletionResponse: ...
+
 
 class OpenAIAdapter:
     """Adapter for OpenAI REST API using Authorization: Bearer header."""
@@ -275,6 +288,150 @@ class OpenAIAdapter:
             input_tokens=int(usage.get("prompt_tokens", 0)),
             output_tokens=int(usage.get("completion_tokens", 0)),
             latency_ms=latency_ms,
+        )
+
+    async def stream_complete(
+        self,
+        api_key: str,
+        request: CompletionRequest,
+        *,
+        on_delta: DeltaCallback | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> CompletionResponse:
+        messages: list[dict[str, Any]] = []
+        if request.system_prompt:
+            messages.append({"role": "system", "content": request.system_prompt})
+        for msg in request.messages:
+            messages.append({"role": msg.role, "content": msg.content})
+
+        body: dict[str, Any] = {
+            "model": request.model,
+            "messages": messages,
+            "max_completion_tokens": request.max_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if not request.model.startswith("o"):
+            body["temperature"] = request.temperature
+        if request.tools:
+            body["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": t.parameters,
+                    },
+                }
+                for t in request.tools
+            ]
+
+        start = time.perf_counter()
+        content_parts: list[str] = []
+        tool_accum: dict[int, dict[str, str]] = {}
+        input_tokens = 0
+        output_tokens = 0
+
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            try:
+                async with client.stream(
+                    "POST",
+                    f"{self._base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Accept": "text/event-stream",
+                    },
+                    json=body,
+                ) as res:
+                    if res.status_code == 401:
+                        raise ProviderAdapterError(
+                            "INVALID_API_KEY", "OpenAI API key was rejected."
+                        )
+                    if res.status_code == 429:
+                        raise ProviderAdapterError(
+                            "PROVIDER_RATE_LIMITED",
+                            "OpenAI rate limit exceeded.",
+                            retryable=True,
+                        )
+                    if res.status_code >= 500:
+                        raise ProviderAdapterError(
+                            "PROVIDER_UNAVAILABLE",
+                            f"OpenAI server error ({res.status_code}).",
+                            retryable=True,
+                        )
+                    if res.status_code >= 400:
+                        raise ProviderAdapterError(
+                            "PROVIDER_BAD_REQUEST",
+                            f"OpenAI rejected request ({res.status_code}).",
+                        )
+
+                    async for line in res.aiter_lines():
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise asyncio.CancelledError("Generation cancelled by user")
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if raw == "[DONE]":
+                            break
+                        if not raw:
+                            continue
+                        chunk = json.loads(raw)
+                        usage = chunk.get("usage")
+                        if isinstance(usage, dict):
+                            input_tokens = int(usage.get("prompt_tokens", input_tokens))
+                            output_tokens = int(usage.get("completion_tokens", output_tokens))
+                        choices = chunk.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        text = delta.get("content")
+                        if isinstance(text, str) and text:
+                            content_parts.append(text)
+                            if on_delta is not None:
+                                await on_delta(text)
+                        for tc in delta.get("tool_calls") or []:
+                            idx = int(tc.get("index", 0))
+                            slot = tool_accum.setdefault(
+                                idx, {"id": "", "name": "", "arguments": ""}
+                            )
+                            if tc.get("id"):
+                                slot["id"] = str(tc["id"])
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                slot["name"] += str(fn["name"])
+                            if fn.get("arguments"):
+                                slot["arguments"] += str(fn["arguments"])
+            except httpx.TimeoutException as exc:
+                raise ProviderAdapterError(
+                    "PROVIDER_TIMEOUT", "OpenAI stream timed out.", retryable=True
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise ProviderAdapterError(
+                    "PROVIDER_UNAVAILABLE", "OpenAI stream network error.", retryable=True
+                ) from exc
+
+        parsed_calls: list[ToolCall] = []
+        for idx in sorted(tool_accum):
+            slot = tool_accum[idx]
+            try:
+                args = json.loads(slot["arguments"] or "{}")
+            except Exception:
+                args = {}
+            parsed_calls.append(
+                ToolCall(
+                    id=slot["id"] or f"openai-call-{idx}",
+                    name=slot["name"],
+                    arguments=args if isinstance(args, dict) else {},
+                )
+            )
+        return CompletionResponse(
+            provider=self.provider,
+            model=request.model,
+            content="".join(content_parts),
+            tool_calls=parsed_calls,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=int((time.perf_counter() - start) * 1000),
         )
 
 
@@ -385,6 +542,133 @@ class GeminiAdapter:
             input_tokens=int(usage.get("promptTokenCount", 0)),
             output_tokens=int(usage.get("candidatesTokenCount", 0)),
             latency_ms=latency_ms,
+        )
+
+    async def stream_complete(
+        self,
+        api_key: str,
+        request: CompletionRequest,
+        *,
+        on_delta: DeltaCallback | None = None,
+        cancel_event: asyncio.Event | None = None,
+    ) -> CompletionResponse:
+        contents: list[dict[str, Any]] = []
+        for msg in request.messages:
+            role = "model" if msg.role == "assistant" else "user"
+            contents.append({"role": role, "parts": [{"text": msg.content}]})
+
+        body: dict[str, Any] = {
+            "contents": contents,
+            "generationConfig": {
+                "temperature": request.temperature,
+                "maxOutputTokens": request.max_tokens,
+            },
+        }
+        if request.system_prompt:
+            body["systemInstruction"] = {"parts": [{"text": request.system_prompt}]}
+        if request.tools:
+            body["tools"] = [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": t.name,
+                            "description": t.description,
+                            "parameters": t.parameters,
+                        }
+                        for t in request.tools
+                    ]
+                }
+            ]
+
+        start = time.perf_counter()
+        text_chunks: list[str] = []
+        tool_calls: list[ToolCall] = []
+        input_tokens = 0
+        output_tokens = 0
+
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            try:
+                async with client.stream(
+                    "POST",
+                    f"{self._base_url}/models/{request.model}:streamGenerateContent",
+                    params={"alt": "sse"},
+                    headers={
+                        "x-goog-api-key": api_key,
+                        "Accept": "text/event-stream",
+                    },
+                    json=body,
+                ) as res:
+                    if res.status_code in {401, 403}:
+                        raise ProviderAdapterError(
+                            "INVALID_API_KEY", "Gemini API key was rejected."
+                        )
+                    if res.status_code == 429:
+                        raise ProviderAdapterError(
+                            "PROVIDER_RATE_LIMITED",
+                            "Gemini rate limit exceeded.",
+                            retryable=True,
+                        )
+                    if res.status_code >= 500:
+                        raise ProviderAdapterError(
+                            "PROVIDER_UNAVAILABLE",
+                            f"Gemini server error ({res.status_code}).",
+                            retryable=True,
+                        )
+                    if res.status_code >= 400:
+                        raise ProviderAdapterError(
+                            "PROVIDER_BAD_REQUEST",
+                            f"Gemini rejected request ({res.status_code}).",
+                        )
+
+                    async for line in res.aiter_lines():
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise asyncio.CancelledError("Generation cancelled by user")
+                        if not line.startswith("data:"):
+                            continue
+                        raw = line[5:].strip()
+                        if not raw:
+                            continue
+                        data = json.loads(raw)
+                        usage = data.get("usageMetadata")
+                        if isinstance(usage, dict):
+                            input_tokens = int(usage.get("promptTokenCount", input_tokens))
+                            output_tokens = int(usage.get("candidatesTokenCount", output_tokens))
+                        candidates = data.get("candidates") or []
+                        if not candidates:
+                            continue
+                        parts = ((candidates[0].get("content") or {}).get("parts")) or []
+                        for idx, part in enumerate(parts):
+                            if "text" in part and isinstance(part["text"], str) and part["text"]:
+                                text_chunks.append(part["text"])
+                                if on_delta is not None:
+                                    await on_delta(part["text"])
+                            elif "functionCall" in part:
+                                fc = part["functionCall"]
+                                args = fc.get("args") or {}
+                                tool_calls.append(
+                                    ToolCall(
+                                        id=f"gemini-call-{len(tool_calls)}-{idx}",
+                                        name=str(fc.get("name", "")),
+                                        arguments=args if isinstance(args, dict) else {},
+                                    )
+                                )
+            except httpx.TimeoutException as exc:
+                raise ProviderAdapterError(
+                    "PROVIDER_TIMEOUT", "Gemini stream timed out.", retryable=True
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise ProviderAdapterError(
+                    "PROVIDER_UNAVAILABLE", "Gemini stream network error.", retryable=True
+                ) from exc
+
+        return CompletionResponse(
+            provider=self.provider,
+            model=request.model,
+            content="".join(text_chunks).strip(),
+            tool_calls=tool_calls,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            latency_ms=int((time.perf_counter() - start) * 1000),
         )
 
 

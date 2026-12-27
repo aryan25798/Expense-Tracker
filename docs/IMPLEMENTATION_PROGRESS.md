@@ -86,3 +86,77 @@ Derived from the full project analysis and audit report. Maintained across every
 - **Backend:** `ruff check app tests` (`0`), `mypy app` (`0` issues / 160 files), `pytest -q` (**83/83 passed**, including 4 new tests in `backend/tests/test_bulk_and_trash.py`).
 - **Web:** `tsc --noEmit` (`0`), `eslint .` (`0` errors, `0` warnings), `next build` (`/` `116 kB`, First Load JS `219 kB`), **Playwright E2E** (`bulk-trash.spec.ts` + `smoke.spec.ts` → **2/2 passed**).
 - **Mobile:** `npm run typecheck` (`0`), `npm test` (**5/5 passed**, including 3 new tests in `mobile/tests/bulk-selection.test.mjs`).
+
+
+## Responsive Global Ask AI Pill & Chat Window (Web + Android + Backend Pagination)
+- **Backend (`backend/app/domains/agents/`):**
+  - Extended `ConversationDetailResponse` with backward-compatible `has_more`, `total_messages`, and `oldest_message_id` fields (`schemas.py`).
+  - Added optional `limit` and `before_id` cursor pagination query parameters to `GET /api/v1/agents/conversations/{conversation_id}` with strict `user_id` scoping (`router.py`).
+  - Added automated regression tests in `backend/tests/test_agents_pagination.py` covering default full fetch, paginated backward traversal with zero duplicates/gaps, and cross-user 404 isolation.
+- **Web (`web/`):**
+  - Added `viewportFit: "cover"` + `width: "device-width"` + `initialScale: 1` in `src/app/layout.tsx`.
+  - Upgraded `src/components/global-ai-assistant.tsx` to render via React Portal (`document.body`), wrapped in `React.memo`, visible across **all** screen sizes (`320px` to `1920px+`):
+    - Mobile (`<640px`): compact `44×44px` icon-only floating button positioned above bottom nav + `env(safe-area-inset-bottom)`.
+    - Tablet (`640px–1023px`): compact labeled `"Ask AI"` pill + slide-over drawer (`min(440px, 92vw)`).
+    - Laptop & Desktop (`>=1024px`): refined institutional `"Ask AI"` pill + floating panel with expand/restore & minimize.
+  - Added `visualViewport` keyboard tracking (`--copilot-vvh`, `--copilot-vvt`), safe-area insets, smart auto-scroll with `"Latest"` jump button, user-scoped IndexedDB draft & conversation ID persistence, incremental `"Load earlier messages"` pagination, `"New chat"` button, safe fenced code block & markdown table wrapping, offline/reconnection banner, `aria-modal` overlay switching, and Escape focus return.
+  - Updated `src/components/finance-workspace.tsx` to pass `userId={user.id}`, route `ask_ai` quick actions / palette prompts into the global overlay via `meridian:open-copilot`, and document `Alt + A` in Keyboard Shortcuts.
+  - Updated `src/components/app-shell.tsx` mobile bottom nav with `env(safe-area-inset-bottom)` and `<main>` bottom clearance (`pb-28`), and `src/components/ui/bulk-action-bar.tsx` clearance (`mr-14 sm:mr-28 lg:mr-32`).
+  - Added `src/app/globals.css` responsive sizing rules (including short-landscape `max-height: 540px`) and overflow-safe message wrapping rules.
+- **Android (`mobile/`):**
+  - Added `src/lib/copilot-helpers.ts` (`getCopilotLayoutMode`, `mergePaginatedMessages`, `copilotMetaKey`, module context prompts) and `tests/copilot-helpers.test.mjs`.
+  - Added typed agent conversation/message helpers in `src/lib/api-client.ts`.
+  - Created `src/components/GlobalAICopilot.tsx` mounted once in `src/App.tsx` for authenticated sessions, adapting between icon-only pill (`<380dp`) and labeled `"Ask AI"` pill (`>=380dp`), shifting upward above the bulk action bar, opening full-screen on phones / sheet on tablets with `KeyboardAvoidingView`, Android status-bar clearance, SQLite user-scoped draft & conversation persistence, and incremental pagination.
+- **Verification Results:**
+  - **Backend:** `ruff check app tests` (`0`), `mypy app` (`0` issues / 160 files), isolated `pytest -q` (**84/84 passed**).
+  - **Mobile:** `npm run typecheck` (`0`), `npm test` (**8/8 passed**).
+  - **Web Build:** `tsc --noEmit` (`0`), `eslint .` (`0` errors, `1` minor ref-cleanup warning), `next build` (`/` `120 kB`, First Load JS `223 kB`).
+  - **Playwright E2E (`--workers=1`):** **4/4 passed** (`bulk-trash.spec.ts`, `smoke.spec.ts`, `copilot-responsive.spec.ts` covering all 11 viewports `1920×1080`, `1440×900`, `1366×768`, `1280×800`, `1024×768`, `768×1024`, `430×932`, `390×844`, `360×800`, `320×568`, `844×390`, zoom `80%/100%/125%/150%`, dark theme, Escape focus return, rapid toggles, draft persistence, module context updates, and offline banner).
+  - **Visual QA (Browser Subagent):** Verified Light & Dark themes across `1440×900`, `768×1024`, `390×844`, and `320×568` (closed & open) with zero clipping, zero horizontal overflow, and `12px` clearance above the mobile bottom bar.
+
+
+## Production-Grade AI Chat Messaging Architecture (Web + Android + Backend + Supabase)
+- **Root Causes Fixed:**
+  1. **5–6s delay before user message appeared:** Previously there was zero optimistic UI in Web/Android; the UI cleared the composer and waited for `run_orchestrated_turn()` (2 sequential non-streaming LLM calls) + a `getConversation()` refetch before displaying the user's message.
+  2. **Assistant appearing before user message:** `ai-assistant-panel.tsx` appended only the assistant reply on SSE `event: message` while the user message waited for a post-stream refetch, and `ai_messages` lacked a monotonic `sequence_number` and `parent_message_id`.
+  3. **No real token streaming:** `OpenAIAdapter` and `GeminiAdapter` only implemented non-streaming `complete()`.
+  4. **Stop Generation didn't cancel backend work:** No cancellation registry, cancel endpoint, or disconnect task cancellation existed.
+  5. **No idempotency or rapid-send queue:** No `client_message_id` / `request_id` deduplication; rapid consecutive sends were dropped or aborted earlier requests.
+- **Database & Migrations:**
+  - Updated `backend/app/domains/agents/models.py` (`AIMessage`: `sequence_number`, `client_message_id`, `request_id`, `parent_message_id`, `status`; `AIAgentExecution`: `request_id`, `user_message_id`, `assistant_message_id`, `cancelled_at`).
+  - Added Alembic `0012_chat_messaging_architecture.py` and Supabase `20261227000006_chat_messaging_architecture.sql` (backfills monotonic `sequence_number`, adds partial unique index `uq_ai_messages_conv_client_id`). Applied live to Supabase `wycwovcfinqcrysubvuj` (`{"success":true}`).
+- **Backend (`backend/app/domains/`):**
+  - Added true SSE token streaming (`stream_complete` / `stream_complete_with_gateway`) in `ai_gateway/adapters.py` and `ai_gateway/service.py` for OpenAI and Gemini with cancellation checks and usage logging.
+  - Created `agents/cancellation.py` (`GenerationCancellationRegistry`).
+  - Upgraded `agents/orchestrator.py` to Phase A (`accept_user_message` immediate persistence + idempotency + monotonic `sequence_number` under per-conversation lock), Phase B (sequential per-conversation turn lock, `user_message_ack` → `assistant_message_start` → `stage` → `delta` streaming with `rAF`/throttle persistence), and Phase C (completion/failure/cancellation persistence + late-event safety).
+  - Updated `agents/router.py` with `POST /messages/accept`, `GET /generations/{execution_id}`, `POST /generations/{execution_id}/cancel`, `X-Accel-Buffering: no` SSE headers, and client-disconnect cancellation.
+- **Web (`web/`):**
+  - Added `src/lib/chat-store-core.ts` (pure framework-free state transitions & deterministic sorting) and `src/lib/chat-store.ts` (`useConversationChat` hook with single authoritative array, sequential send queue, 200ms duplicate guard, `rAF`-batched delta flushing, Stop Generation, Retry with same idempotency keys, and reload recovery).
+  - Refactored both `src/components/global-ai-assistant.tsx` and `src/components/ai-assistant-panel.tsx` onto `useConversationChat` with explicit message lifecycle states (`queued`, `sending`, `sent`, `retrying`, `thinking`, `streaming`, `completed`, `failed`, `cancelled`).
+- **Android (`mobile/`):**
+  - Extended `src/lib/copilot-helpers.ts` with `MobileChatMessage`, `sortMobileMessages`, `createOptimisticMobileTurn`, `reconcileMobileMessages`.
+  - Extended `src/lib/api-client.ts` with `acceptAgentMessage`, `getGenerationStatus`, `cancelGeneration`, and idempotency keys on `sendAgentMessage`.
+  - Upgraded `src/components/GlobalAICopilot.tsx` with synchronous optimistic rendering, sequential send queue, Phase A fast ack, Stop Generation, Retry, and recovery.
+- **Verification Results:**
+  - **Backend:** `ruff check app tests` (`0`), `mypy app` (`0` issues / 161 files), isolated `pytest -q` (**88/88 passed** including `test_chat_messaging_architecture.py`).
+  - **Mobile:** `npm run typecheck` (`0`), `npm test` (**9/9 passed**).
+  - **Web:** `node --test tests/*.test.mjs` (**5/5 passed**), `tsc --noEmit` (`0`), `eslint .` (`0` errors, `2` minor unused-var warnings), `next build` (`/` `123 kB`, First Load JS `226 kB`).
+  - **Playwright E2E (`--workers=1`):** **6/6 passed** (`bulk-trash`, `chat-messaging`, `copilot-responsive`, `smoke`).
+  - **Measured Latency:** Before: ~5,000–6,000ms (blocked on 2 sequential non-streaming LLM calls + history refetch). After: synchronous optimistic state update inside React (`< 16ms`); measured end-to-end Playwright CDP `Enter` → rendered DOM assertion was **191.5ms** even against an intentionally **1,500ms** delayed backend SSE stream.
+
+
+## Intelligent AI Relevance Guardrails, ChatGPT/Claude Markdown Rendering & Complete Account Data Purge
+- **Part A — Intelligent AI Relevance & Scope Guardrails:**
+  - Created `backend/app/domains/agents/relevance.py` (`RELEVANCE_PROMPT_VERSION = "2026-12-27.v1"`): provider-independent structured LLM evaluation (`evaluate_relevance` tool) via the user's configured BYOK OpenAI or Gemini key, bounded 4-turn conversation context + active UI module, zero hardcoded keyword/regex rules, bounded 1 retry on malformed output, safe conservative fallback on timeout/outage, and prompt-injection defense (`<untrusted_user_message>` wrapping + authoritative system policies).
+  - Wired into `backend/app/domains/agents/orchestrator.py` (with `evaluate_relevance` checkpoint and direct redirect/refusal/clarification handling without exposing internal scores/reasoning).
+  - Verified with `backend/tests/test_ai_relevance.py` (**4/4 passed** across OpenAI & Gemini fixtures: greeting, finance education, contextual follow-up, app assistance, out-of-scope redirect, prompt injection refusal, malformed-output retry + safe fallback, timeout fallback, and orchestrator end-to-end redirect).
+- **Part B — ChatGPT/Claude-Quality Markdown Message Rendering (Web + Android):**
+  - Web: installed `react-markdown`, `remark-gfm`, `rehype-sanitize`, `rehype-highlight`, `highlight.js`. Created `src/lib/markdown-utils.ts` (`stabilizeStreamingMarkdown`, strict `sanitizeUrl`) and `src/components/ui/markdown-message.tsx` (no `rehype-raw`, `MarkdownErrorBoundary`, language-labeled fenced code blocks with Copy button, responsive scrollable GFM tables, nested lists, blockquotes, light/dark `.hljs-*` tokens in `globals.css`). Added Copy & Regenerate controls in `global-ai-assistant.tsx` and `ai-assistant-panel.tsx`.
+  - Android: installed `marked` and created `src/components/MarkdownMessage.tsx` wired into `src/components/GlobalAICopilot.tsx` for formatted headings, bold/italic/strikethrough, inline code, lists, blockquotes, code blocks, and scrollable tables.
+  - Verified: `web/tests/markdown-utils.test.mjs` + `chat-store.test.mjs` (**7/7 passed**), `eslint` (`0` errors, `0` warnings), `next build` (`/` `223 kB`, First Load JS `326 kB`), `mobile` `typecheck` (`0`) + tests (**9/9 passed**), Playwright Markdown/XSS E2E passed.
+- **Part C — Complete Account Data Purge (DB + Supabase + Backend + Web + Android):**
+  - Added `User.purge_status`, `AccountPurgeJob`, `AccountPurgeTombstone` (`backend/app/domains/purge/models.py`), Alembic `0013_account_purge_system.py`, and Supabase `20261227000007_account_purge_system.sql` — applied live to `wycwovcfinqcrysubvuj` (`{"success":true}`) with strict `ENABLE` + `FORCE ROW LEVEL SECURITY`.
+  - Added `cancellation_registry.cancel_all_for_user()`, `delete_private_documents()`, and `ACCOUNT_PURGED` enforcement in `auth/dependencies.py`, `sync/service.py` (`410`), and `api/v1/cron.py`.
+  - Implemented `backend/app/domains/purge/` (`GET /preview`, `POST /`, `GET /{job_id}`, `POST /{job_id}/resume`) using dialect-safe typed SQLAlchemy deletes in strict FK order (clearing self-FKs on `ledger_journal_entries`, `transactions`, and `ai_messages`; deleting `ledger_postings` & `ledger_journal_entries` before `transactions`, and `user_preferences` / `document_extracted_items` before `financial_accounts` / `transactions`) across all **40 user-owned tables**, followed by orphan-count verification before removing the `users` row.
+  - Built multi-step **Data & Privacy → Delete All Account Data** confirmation UI on Web (`account-purge-modal.tsx`, `settings-view.tsx`, cross-tab `storage` purge broadcast in `finance-workspace.tsx`) and Android (`mobile/src/App.tsx`).
+  - Verified: `backend/tests/test_account_purge.py` passed (`preview`, `422` wrong phrase, `401` wrong password, complete populated purge, **0 orphaned rows across all 40 tables**, `401` post-purge token rejection, User B 100% intact). Backend full suite: `ruff` (`0`), `mypy` (`0` issues / 167 files), `pytest -q` (**93/93 passed** in 16.95s).

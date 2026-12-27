@@ -93,7 +93,13 @@ async def cron_tick(
     rule_errors = 0
     for rule in rules:
         user = (
-            await session.execute(select(User).where(User.id == rule.user_id))
+            await session.execute(
+                select(User).where(
+                    User.id == rule.user_id,
+                    User.is_active.is_(True),
+                    User.purge_status == "active",
+                )
+            )
         ).scalar_one_or_none()
         if user is None:
             continue
@@ -105,7 +111,15 @@ async def cron_tick(
             rule_errors += 1
 
     users = list(
-        (await session.execute(select(User).limit(_MAX_USERS_PER_TICK))).scalars().all()
+        (
+            await session.execute(
+                select(User)
+                .where(User.is_active.is_(True), User.purge_status == "active")
+                .limit(_MAX_USERS_PER_TICK)
+            )
+        )
+        .scalars()
+        .all()
     )
     reminders_created = 0
     for user in users:

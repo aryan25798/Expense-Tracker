@@ -22,6 +22,7 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     base_currency: Mapped[str] = mapped_column(String(3), default="INR", nullable=False)
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    purge_status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
 
 
 class RefreshSession(Base, UUIDPrimaryKeyMixin, TimestampMixin):
