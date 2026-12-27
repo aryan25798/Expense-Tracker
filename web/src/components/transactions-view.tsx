@@ -12,6 +12,7 @@ import {
 } from "@/lib/api-client";
 import { formatDate, formatMoney, formatRelativeDayGroup } from "@/lib/format";
 import { usePreferences } from "@/lib/preferences";
+import { BulkActionToolbar, BulkConfirmModal } from "./ui/bulk-action-bar";
 import {
   Badge,
   Button,
@@ -106,6 +107,7 @@ export function TransactionsView({
     }
   }
   const [confirmBulkOpen, setConfirmBulkOpen] = useState(false);
+  const [selectAllMatching, setSelectAllMatching] = useState(false);
   const [reversing, setReversing] = useState(false);
 
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -200,29 +202,6 @@ export function TransactionsView({
     } finally {
       setReversing(false);
     }
-  }
-
-  async function handleBulkReverse() {
-    setReversing(true);
-    let ok = 0;
-    let failed = 0;
-    for (const id of Array.from(selectedIds)) {
-      try {
-        await apiClient.reverseTransaction(id, "Bulk reversal from ledger");
-        ok += 1;
-      } catch {
-        failed += 1;
-      }
-    }
-    setReversing(false);
-    setConfirmBulkOpen(false);
-    setSelectedIds(new Set());
-    toast.push({
-      tone: failed > 0 ? "info" : "success",
-      message: `${ok} reversed, ${failed} failed`,
-    });
-    await fetchPage(null, true);
-    await onMutated();
   }
 
   function toggleSelected(id: string) {
@@ -328,24 +307,39 @@ export function TransactionsView({
         </div>
 
         {/* Sticky Bulk Action Bar */}
-        {selectedIds.size > 0 && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-2.5 text-xs"
-            style={{ backgroundColor: "var(--accent-soft)", borderColor: "var(--border)" }}
-          >
-            <span className="font-semibold" style={{ color: "var(--accent)" }}>
-              {selectedIds.size} selected
-            </span>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="danger" onClick={() => setConfirmBulkOpen(true)}>
-                Reverse selected
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
-                Clear
-              </Button>
-            </div>
-          </div>
-        )}
+        <BulkActionToolbar
+          count={selectedIds.size}
+          selectAllMatching={selectAllMatching}
+          allPageSelected={
+            items.length > 0 &&
+            items.filter((t) => t.status !== "reversed").every((t) => selectedIds.has(t.id))
+          }
+          hasMore={hasMore}
+          onTogglePage={() => {
+            setSelectAllMatching(false);
+            const eligible = items.filter((t) => t.status !== "reversed").map((t) => t.id);
+            const allChecked = eligible.length > 0 && eligible.every((id) => selectedIds.has(id));
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              if (allChecked) eligible.forEach((id) => next.delete(id));
+              else eligible.forEach((id) => next.add(id));
+              return next;
+            });
+          }}
+          onSelectAllMatching={() => setSelectAllMatching(true)}
+          onClear={() => {
+            setSelectedIds(new Set());
+            setSelectAllMatching(false);
+          }}
+          actions={[
+            {
+              id: "reverse",
+              label: "Reverse selected",
+              variant: "danger",
+              onClick: () => setConfirmBulkOpen(true),
+            },
+          ]}
+        />
 
         {loading && items.length === 0 ? (
           <SkeletonRows count={6} />
@@ -711,15 +705,24 @@ export function TransactionsView({
         onCancel={() => setConfirmReverseId(null)}
       />
 
-      <ConfirmDialog
+      <BulkConfirmModal
         open={confirmBulkOpen}
-        title={`Reverse ${selectedIds.size} entries?`}
-        description="Each selected transaction will receive an offsetting reversal journal entry sequentially."
-        confirmLabel="Reverse all selected"
-        danger
-        loading={reversing}
-        onConfirm={handleBulkReverse}
-        onCancel={() => setConfirmBulkOpen(false)}
+        resourceType="transactions"
+        action="reverse"
+        ids={Array.from(selectedIds)}
+        selectAllMatching={selectAllMatching}
+        filters={{
+          ...(debouncedSearch ? { search: debouncedSearch } : {}),
+          ...(txTypeFilter ? { tx_type: txTypeFilter } : {}),
+          ...(statusFilter ? { status: statusFilter } : {}),
+        }}
+        onClose={() => setConfirmBulkOpen(false)}
+        onCompleted={() => {
+          setSelectedIds(new Set());
+          setSelectAllMatching(false);
+          void fetchPage(null, true);
+          void onMutated();
+        }}
       />
     </div>
   );

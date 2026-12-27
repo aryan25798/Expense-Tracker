@@ -10,6 +10,8 @@ import {
   type AutomationRunResponse,
   type ExternalMCPResponse,
 } from "@/lib/api-client";
+import { useBulkSelection } from "@/lib/use-bulk-selection";
+import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import {
   Badge,
   Button,
@@ -35,6 +37,8 @@ export function AutomationMCPPanel() {
   const [level, setLevel] = useState("suggested");
   const [mcpName, setMcpName] = useState("");
   const [mcpUrl, setMcpUrl] = useState("");
+  const [ruleBulkOpen, setRuleBulkOpen] = useState(false);
+  const ruleSel = useBulkSelection(rules.map((r) => r.id));
 
   const load = useCallback(async () => {
     setError(null);
@@ -168,6 +172,13 @@ export function AutomationMCPPanel() {
           subtitle="Scheduled checks and pre-authorized workflows"
           className="lg:col-span-2"
           noPadding
+          action={
+            <SelectionToggleButton
+              active={ruleSel.selectionMode}
+              onToggle={ruleSel.toggleMode}
+              disabled={rules.length === 0}
+            />
+          }
         >
           {rules.length === 0 ? (
             <EmptyState
@@ -179,16 +190,27 @@ export function AutomationMCPPanel() {
             <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
               {rules.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate font-medium" style={{ color: "var(--text)" }}>
-                        {r.name}
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {ruleSel.selectionMode && (
+                      <input
+                        type="checkbox"
+                        checked={ruleSel.selectedIds.has(r.id)}
+                        onChange={() => ruleSel.toggle(r.id)}
+                        aria-label={`Select ${r.name}`}
+                        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate font-medium" style={{ color: "var(--text)" }}>
+                          {r.name}
+                        </p>
+                        <Badge tone={r.status === "active" ? "positive" : "warning"}>{r.status}</Badge>
+                      </div>
+                      <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                        {r.workflow_type.replaceAll("_", " ")} · {r.automation_level.replace("_", " ")}
                       </p>
-                      <Badge tone={r.status === "active" ? "positive" : "warning"}>{r.status}</Badge>
                     </div>
-                    <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
-                      {r.workflow_type.replaceAll("_", " ")} · {r.automation_level.replace("_", " ")}
-                    </p>
                   </div>
                   <div className="flex items-center gap-2">
                     <Button
@@ -322,6 +344,31 @@ export function AutomationMCPPanel() {
           </div>
         </Panel>
       </div>
+      <BulkActionToolbar
+        count={ruleSel.count}
+        allPageSelected={ruleSel.allPageSelected}
+        onTogglePage={ruleSel.togglePage}
+        onClear={ruleSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setRuleBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={ruleBulkOpen}
+        resourceType="automation_rules"
+        action="delete"
+        ids={ruleSel.idsArray}
+        onClose={() => setRuleBulkOpen(false)}
+        onCompleted={() => {
+          ruleSel.exitMode();
+          void load();
+        }}
+      />
     </div>
   );
 }

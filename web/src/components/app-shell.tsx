@@ -25,6 +25,7 @@ import {
   Settings2,
   Shield,
   Target,
+  Trash2,
   TrendingUp,
   Wallet,
   Workflow,
@@ -54,6 +55,7 @@ export type WorkspaceTab =
   | "documents"
   | "automation"
   | "settings"
+  | "trash"
   | "system";
 
 interface NavItem {
@@ -218,6 +220,13 @@ export const FOOTER_ITEMS: NavItem[] = [
     subtitle: "Display preferences, notifications, and AI provider keys",
     group: "System",
     icon: <Settings2 className="h-4 w-4" strokeWidth={1.75} />,
+  },
+  {
+    id: "trash",
+    label: "Trash",
+    subtitle: "Recently deleted records (30-day recovery vault)",
+    group: "System",
+    icon: <Trash2 className="h-4 w-4" strokeWidth={1.75} />,
   },
   {
     id: "system",

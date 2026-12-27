@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AppState,
   type AppStateStatus,
+  BackHandler,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -37,12 +39,27 @@ import {
 import {
   ApiError,
   DEFAULT_API_BASE_URL,
+  executeBulkAction,
   fetchBackendHealth,
+  listTrash,
   loginMobile,
+  purgeTrash,
+  restoreTrash,
   type HealthResponse,
+  type MobileTrashItem,
 } from "./lib/api-client";
+import {
+  formatBulkSummary,
+  handleSelectionBack,
+  selectAllIds,
+  toggleSelection,
+} from "./lib/bulk-helpers";
 import { subscribeMobileRealtimeSync, type MobileRealtimeStatus } from "./sync/realtime";
-import { enqueueOfflineTransaction, runSyncCycle } from "./sync/sync-engine";
+import {
+  bulkMarkLocalTombstones,
+  enqueueOfflineTransaction,
+  runSyncCycle,
+} from "./sync/sync-engine";
 import { getThemeColors, radii, spacing, type ThemeColors } from "./theme/tokens";
 
 type MobileTab = "home" | "ledger" | "add" | "accounts" | "more";
@@ -95,6 +112,81 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Bulk selection & Trash state
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [confirmBulkVisible, setConfirmBulkVisible] = useState(false);
+  const [trashItems, setTrashItems] = useState<MobileTrashItem[]>([]);
+  const [trashLoading, setTrashLoading] = useState(false);
+
+  // Hardware Android back button exits selection mode before leaving the app
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      const res = handleSelectionBack(selectionMode);
+      if (res.handled) {
+        setSelectionMode(false);
+        setSelectedIds(new Set());
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [selectionMode]);
+
+  const loadTrashFromServer = useCallback(async () => {
+    if (!accessToken) return;
+    setTrashLoading(true);
+    try {
+      const res = await listTrash(accessToken);
+      setTrashItems(res.items);
+    } catch {
+      // Offline or unreachable — leave local list as-is
+    } finally {
+      setTrashLoading(false);
+    }
+  }, [accessToken]);
+
+  async function handleConfirmBulk() {
+    if (!db || selectedIds.size === 0) return;
+    setConfirmBulkVisible(false);
+    setBusy(true);
+    setError(null);
+    const ids = Array.from(selectedIds);
+    try {
+      if (tab === "ledger") {
+        const res = await bulkMarkLocalTombstones(db, ids, "Bulk reversal from Android");
+        setStatusMessage(
+          `Queued ${res.queued} reversal(s) for sync${res.cancelled ? `, cancelled ${res.cancelled} local draft(s)` : ""}.`,
+        );
+        if (accessToken) {
+          await runSyncCycle(db, { baseUrl: DEFAULT_API_BASE_URL, accessToken }).catch(() => undefined);
+        }
+      } else if (tab === "accounts" && accessToken) {
+        const res = await executeBulkAction(
+          { resource_type: "accounts", action: "archive", ids },
+          accessToken,
+        );
+        setStatusMessage(
+          formatBulkSummary({
+            succeeded: res.succeeded_count,
+            skipped: res.skipped_count,
+            failed: res.failed_count,
+          }),
+        );
+        await runSyncCycle(db, { baseUrl: DEFAULT_API_BASE_URL, accessToken }).catch(() => undefined);
+      } else {
+        setError("Connect online to archive accounts in bulk.");
+      }
+      setSelectionMode(false);
+      setSelectedIds(new Set());
+      await refreshLocal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Bulk operation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const refreshLocal = useCallback(async () => {
     const init = await initializeLocalDatabase();
@@ -557,27 +649,78 @@ export default function App() {
               </View>
 
               <View style={styles.card}>
-                <Text style={styles.sectionTitle}>
-                  Transactions ({filteredTransactions.length})
-                </Text>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionTitle}>
+                    Transactions ({filteredTransactions.length})
+                  </Text>
+                  <Pressable
+                    onPress={() => {
+                      if (selectionMode) {
+                        setSelectionMode(false);
+                        setSelectedIds(new Set());
+                      } else {
+                        setSelectionMode(true);
+                      }
+                    }}
+                  >
+                    <Text style={styles.linkText}>{selectionMode ? "Done" : "Select"}</Text>
+                  </Pressable>
+                </View>
+                {selectionMode && filteredTransactions.length > 0 && (
+                  <View style={[styles.filterRow, { marginTop: 8 }]}>
+                    <Pressable
+                      style={styles.filterChip}
+                      onPress={() =>
+                        setSelectedIds(selectAllIds(filteredTransactions.map((t) => t.local_id)))
+                      }
+                    >
+                      <Text style={styles.filterChipText}>Select all</Text>
+                    </Pressable>
+                    <Pressable
+                      style={styles.filterChip}
+                      onPress={() => setSelectedIds(new Set())}
+                    >
+                      <Text style={styles.filterChipText}>Clear ({selectedIds.size})</Text>
+                    </Pressable>
+                  </View>
+                )}
                 {filteredTransactions.length === 0 ? (
                   <Text style={styles.mutedText}>No matching transactions.</Text>
                 ) : (
-                  filteredTransactions.map((tx) => (
-                    <View key={tx.local_id} style={styles.listRow}>
-                      <View style={{ flex: 1, paddingRight: 10 }}>
-                        <Text style={styles.rowTitle} numberOfLines={1}>
-                          {tx.description}
+                  filteredTransactions.map((tx) => {
+                    const checked = selectedIds.has(tx.local_id);
+                    return (
+                      <Pressable
+                        key={tx.local_id}
+                        style={[
+                          styles.listRow,
+                          checked && { backgroundColor: c.accentSoft },
+                        ]}
+                        onLongPress={() => {
+                          setSelectionMode(true);
+                          setSelectedIds((prev) => toggleSelection(prev, tx.local_id));
+                        }}
+                        onPress={() => {
+                          if (selectionMode) {
+                            setSelectedIds((prev) => toggleSelection(prev, tx.local_id));
+                          }
+                        }}
+                      >
+                        <View style={{ flex: 1, paddingRight: 10 }}>
+                          <Text style={styles.rowTitle} numberOfLines={1}>
+                            {selectionMode ? `${checked ? "[x]" : "[ ]"} ` : ""}
+                            {tx.description}
+                          </Text>
+                          <Text style={styles.rowSub}>
+                            {tx.tx_type} · {tx.sync_state} · {tx.occurred_at.slice(0, 10)}
+                          </Text>
+                        </View>
+                        <Text style={styles.rowAmount}>
+                          {formatCurrency(Number(tx.amount) || 0, tx.currency)}
                         </Text>
-                        <Text style={styles.rowSub}>
-                          {tx.tx_type} · {tx.sync_state} · {tx.occurred_at.slice(0, 10)}
-                        </Text>
-                      </View>
-                      <Text style={styles.rowAmount}>
-                        {formatCurrency(Number(tx.amount) || 0, tx.currency)}
-                      </Text>
-                    </View>
-                  ))
+                      </Pressable>
+                    );
+                  })
                 )}
               </View>
             </>
@@ -700,23 +843,55 @@ export default function App() {
           {/* ACCOUNTS TAB */}
           {tab === "accounts" && (
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Synced accounts ({accounts.length})</Text>
+              <View style={styles.rowBetween}>
+                <Text style={styles.sectionTitle}>Synced accounts ({accounts.length})</Text>
+                <Pressable
+                  onPress={() => {
+                    if (selectionMode) {
+                      setSelectionMode(false);
+                      setSelectedIds(new Set());
+                    } else {
+                      setSelectionMode(true);
+                    }
+                  }}
+                >
+                  <Text style={styles.linkText}>{selectionMode ? "Done" : "Select"}</Text>
+                </Pressable>
+              </View>
               {accounts.length === 0 ? (
                 <Text style={styles.mutedText}>No synced accounts yet. Sync from the More tab.</Text>
               ) : (
-                accounts.map((acc) => (
-                  <View key={acc.id} style={styles.listRow}>
-                    <View style={{ flex: 1, paddingRight: 10 }}>
-                      <Text style={styles.rowTitle}>{acc.name}</Text>
-                      <Text style={styles.rowSub}>
-                        {acc.account_type} · {acc.subtype}
+                accounts.map((acc) => {
+                  const checked = selectedIds.has(acc.id);
+                  return (
+                    <Pressable
+                      key={acc.id}
+                      style={[styles.listRow, checked && { backgroundColor: c.accentSoft }]}
+                      onLongPress={() => {
+                        setSelectionMode(true);
+                        setSelectedIds((prev) => toggleSelection(prev, acc.id));
+                      }}
+                      onPress={() => {
+                        if (selectionMode) {
+                          setSelectedIds((prev) => toggleSelection(prev, acc.id));
+                        }
+                      }}
+                    >
+                      <View style={{ flex: 1, paddingRight: 10 }}>
+                        <Text style={styles.rowTitle}>
+                          {selectionMode ? `${checked ? "[x]" : "[ ]"} ` : ""}
+                          {acc.name}
+                        </Text>
+                        <Text style={styles.rowSub}>
+                          {acc.account_type} · {acc.subtype}
+                        </Text>
+                      </View>
+                      <Text style={styles.rowAmount}>
+                        {formatCurrency(Number(acc.balance) || 0, acc.currency)}
                       </Text>
-                    </View>
-                    <Text style={styles.rowAmount}>
-                      {formatCurrency(Number(acc.balance) || 0, acc.currency)}
-                    </Text>
-                  </View>
-                ))
+                    </Pressable>
+                  );
+                })
               )}
             </View>
           )}
@@ -752,6 +927,55 @@ export default function App() {
               </View>
 
               <View style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.sectionTitle}>Trash ({trashItems.length})</Text>
+                  <Pressable onPress={() => void loadTrashFromServer()}>
+                    <Text style={styles.linkText}>{trashLoading ? "Loading…" : "Refresh"}</Text>
+                  </Pressable>
+                </View>
+                {trashItems.length === 0 ? (
+                  <Text style={styles.mutedText}>
+                    Recently deleted items appear here for 30 days.
+                  </Text>
+                ) : (
+                  trashItems.map((item) => (
+                    <View key={item.id} style={styles.listRow}>
+                      <View style={{ flex: 1, paddingRight: 8 }}>
+                        <Text style={styles.rowTitle} numberOfLines={1}>
+                          {item.display_title}
+                        </Text>
+                        <Text style={styles.rowSub}>{item.resource_type.replace("_", " ")}</Text>
+                      </View>
+                      <View style={{ flexDirection: "row", gap: 10 }}>
+                        <Pressable
+                          onPress={() => {
+                            if (!accessToken) return;
+                            void restoreTrash([item.id], accessToken).then(() => {
+                              setStatusMessage("Item restored.");
+                              void loadTrashFromServer();
+                            });
+                          }}
+                        >
+                          <Text style={styles.linkText}>Restore</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            if (!accessToken) return;
+                            void purgeTrash([item.id], accessToken).then(() => {
+                              setStatusMessage("Permanently removed.");
+                              void loadTrashFromServer();
+                            });
+                          }}
+                        >
+                          <Text style={[styles.linkText, { color: c.negativeText }]}>Purge</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+
+              <View style={styles.card}>
                 <Text style={styles.sectionTitle}>Security</Text>
                 <View style={styles.rowBetween}>
                   <Text style={styles.mutedText}>Require biometric lock (native build)</Text>
@@ -774,6 +998,83 @@ export default function App() {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Contextual Bulk Action Bar (when selection mode has items) */}
+      {selectionMode && selectedIds.size > 0 && (tab === "ledger" || tab === "accounts") && (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingHorizontal: 16,
+            paddingVertical: 10,
+            backgroundColor: "#0b1f3a",
+          }}
+        >
+          <Text style={{ color: "#ffffff", fontWeight: "600", fontSize: 13 }}>
+            {selectedIds.size} selected
+          </Text>
+          <View style={{ flexDirection: "row", gap: 12 }}>
+            <Pressable onPress={() => setConfirmBulkVisible(true)}>
+              <Text style={{ color: "#fca5a5", fontWeight: "600", fontSize: 13 }}>
+                {tab === "ledger" ? "Reverse" : "Archive"}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setSelectionMode(false);
+                setSelectedIds(new Set());
+              }}
+            >
+              <Text style={{ color: "#cbd5e1", fontSize: 13 }}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
+      {/* Confirmation Modal */}
+      <Modal
+        visible={confirmBulkVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setConfirmBulkVisible(false)}
+      >
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: "rgba(11,31,58,0.55)",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>
+              {tab === "ledger"
+                ? `Reverse ${selectedIds.size} transaction(s)?`
+                : `Archive ${selectedIds.size} account(s)?`}
+            </Text>
+            <Text style={styles.mutedText}>
+              {tab === "ledger"
+                ? "Posted ledger entries are never hard-deleted. Synced items queue balanced reversals; local-only drafts are cancelled safely."
+                : "Archived accounts keep full ledger history and can be restored anytime."}
+            </Text>
+            <View style={{ flexDirection: "row", gap: 10, marginTop: 12 }}>
+              <Pressable
+                style={[styles.secondaryBtn, { flex: 1 }]}
+                onPress={() => setConfirmBulkVisible(false)}
+              >
+                <Text style={styles.secondaryBtnText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.primaryBtn, { flex: 1, backgroundColor: c.negativeText }]}
+                onPress={() => void handleConfirmBulk()}
+              >
+                <Text style={styles.primaryBtnText}>Confirm</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Bottom Tab Navigation (>=44dp touch targets) */}
       <View style={styles.tabBar}>

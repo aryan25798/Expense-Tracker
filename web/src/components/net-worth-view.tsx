@@ -11,6 +11,8 @@ import {
 } from "@/lib/api-client";
 import { formatDate, formatMoney } from "@/lib/format";
 import { usePreferences } from "@/lib/preferences";
+import { useBulkSelection } from "@/lib/use-bulk-selection";
+import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import { AllocationBar } from "./ui/charts";
 import { Button, EmptyState, ErrorBanner, Panel, SkeletonRows } from "./ui/primitives";
 import { useToast } from "./ui/toast";
@@ -25,6 +27,8 @@ export function NetWorthView({ currency }: { currency: string }) {
   const [loading, setLoading] = useState(true);
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [snapBulkOpen, setSnapBulkOpen] = useState(false);
+  const snapSel = useBulkSelection(snapshots.map((s) => s.id));
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -191,6 +195,13 @@ export function NetWorthView({ currency }: { currency: string }) {
         title="Snapshot History"
         subtitle="Captured daily valuations stored in PostgreSQL"
         noPadding
+        action={
+          <SelectionToggleButton
+            active={snapSel.selectionMode}
+            onToggle={snapSel.toggleMode}
+            disabled={snapshots.length === 0}
+          />
+        }
       >
         {snapshots.length === 0 ? (
           <EmptyState
@@ -221,7 +232,18 @@ export function NetWorthView({ currency }: { currency: string }) {
                 {snapshots.map((s) => (
                   <tr key={s.id} style={{ borderColor: "var(--border)" }}>
                     <td className="px-5 row-pad text-xs" style={{ color: "var(--text-muted)" }}>
-                      {formatDate(s.snapshot_date, prefs.date_format)}
+                      <div className="flex items-center gap-2">
+                        {snapSel.selectionMode && (
+                          <input
+                            type="checkbox"
+                            checked={snapSel.selectedIds.has(s.id)}
+                            onChange={() => snapSel.toggle(s.id)}
+                            aria-label={`Select snapshot ${s.snapshot_date}`}
+                            className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                          />
+                        )}
+                        <span>{formatDate(s.snapshot_date, prefs.date_format)}</span>
+                      </div>
                     </td>
                     <td className="px-4 row-pad text-right font-mono-num">{fmt(s.ledger_assets)}</td>
                     <td className="px-4 row-pad text-right font-mono-num">{fmt(s.investment_value)}</td>
@@ -236,6 +258,31 @@ export function NetWorthView({ currency }: { currency: string }) {
           </div>
         )}
       </Panel>
+      <BulkActionToolbar
+        count={snapSel.count}
+        allPageSelected={snapSel.allPageSelected}
+        onTogglePage={snapSel.togglePage}
+        onClear={snapSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setSnapBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={snapBulkOpen}
+        resourceType="net_worth_snapshots"
+        action="delete"
+        ids={snapSel.idsArray}
+        onClose={() => setSnapBulkOpen(false)}
+        onCompleted={() => {
+          snapSel.exitMode();
+          void load();
+        }}
+      />
     </div>
   );
 }

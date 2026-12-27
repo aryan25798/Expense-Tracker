@@ -112,6 +112,31 @@ export async function markLocalTombstone(
   );
 }
 
+/**
+ * Bulk-mark selected local transactions as tombstones safely:
+ * - Unsynced local-only items cancel their pending `create` outbox mutation.
+ * - Synced server entries enqueue idempotent `reverse` mutations (never hard-deleted).
+ */
+export async function bulkMarkLocalTombstones(
+  db: SQLite.SQLiteDatabase,
+  localIds: string[],
+  reason = "Bulk reversal from Android",
+): Promise<{ queued: number; cancelled: number }> {
+  let queued = 0;
+  let cancelled = 0;
+  for (const id of localIds) {
+    const row = await db.getFirstAsync<{ server_id: string | null }>(
+      `SELECT server_id FROM local_transactions WHERE local_id = ?;`,
+      [id],
+    );
+    if (!row) continue;
+    await markLocalTombstone(db, id, reason);
+    if (row.server_id) queued += 1;
+    else cancelled += 1;
+  }
+  return { queued, cancelled };
+}
+
 export interface SyncCycleResult {
   acked: number;
   conflicts: number;

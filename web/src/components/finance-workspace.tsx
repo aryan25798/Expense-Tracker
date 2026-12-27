@@ -21,7 +21,9 @@ import { appMemoryCache } from "@/lib/memory-cache";
 import { PreferencesProvider, usePreferences } from "@/lib/preferences";
 import { useRealtimeSync } from "@/lib/realtime";
 import { financeRepository } from "@/lib/repository";
+import { useBulkSelection } from "@/lib/use-bulk-selection";
 import { AccountDrawer } from "./account-drawer";
+import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import { ALL_NAV_ITEMS, AppShell, type WorkspaceTab } from "./app-shell";
 import { CommandPalette } from "./command-palette";
 import { DashboardView } from "./dashboard-view";
@@ -112,6 +114,10 @@ const SystemStatusCard = dynamic(
   () => import("./system-status-card").then((m) => m.SystemStatusCard),
   { loading: LoadingFallback },
 );
+const TrashView = dynamic(
+  () => import("./trash-view").then((m) => m.TrashView),
+  { loading: LoadingFallback },
+);
 
 const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   asset: "Assets",
@@ -165,6 +171,10 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [outboxDrawerOpen, setOutboxDrawerOpen] = useState(false);
   const [outboxItems, setOutboxItems] = useState<LocalOutboxRecord[]>([]);
+  const [accountBulkModalOpen, setAccountBulkModalOpen] = useState(false);
+  const accountSelection = useBulkSelection(
+    useMemo(() => (accountsData?.accounts ?? []).map((a) => a.id), [accountsData]),
+  );
 
   const openOutboxDrawer = useCallback(async () => {
     setOutboxDrawerOpen(true);
@@ -561,6 +571,16 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
 
           {activeTab === "accounts" && (
             <div className="space-y-5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+                  Archive multiple accounts safely while preserving full ledger history.
+                </p>
+                <SelectionToggleButton
+                  active={accountSelection.selectionMode}
+                  onToggle={accountSelection.toggleMode}
+                  disabled={accounts.length === 0}
+                />
+              </div>
               {groupedAccounts.length === 0 ? (
                 <Panel>
                   <EmptyState
@@ -589,14 +609,25 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
                           className="row-pad flex items-center justify-between gap-3 px-5 text-sm"
                           style={{ borderColor: "var(--border)" }}
                         >
-                          <div className="min-w-0">
-                            <p className="truncate font-medium" style={{ color: "var(--text)" }}>
-                              {acc.name}
-                            </p>
-                            <p className="text-xs capitalize" style={{ color: "var(--text-muted)" }}>
-                              {acc.subtype.replace("_", " ")}
-                              {acc.institution ? ` · ${acc.institution}` : ""}
-                            </p>
+                          <div className="flex min-w-0 items-center gap-3">
+                            {accountSelection.selectionMode && (
+                              <input
+                                type="checkbox"
+                                checked={accountSelection.selectedIds.has(acc.id)}
+                                onChange={() => accountSelection.toggle(acc.id)}
+                                aria-label={`Select ${acc.name}`}
+                                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate font-medium" style={{ color: "var(--text)" }}>
+                                {acc.name}
+                              </p>
+                              <p className="text-xs capitalize" style={{ color: "var(--text-muted)" }}>
+                                {acc.subtype.replace("_", " ")}
+                                {acc.institution ? ` · ${acc.institution}` : ""}
+                              </p>
+                            </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
                             <span className="font-mono-num font-semibold" style={{ color: "var(--text)" }}>
@@ -638,6 +669,31 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
                   </Panel>
                 ))
               )}
+              <BulkActionToolbar
+                count={accountSelection.count}
+                allPageSelected={accountSelection.allPageSelected}
+                onTogglePage={accountSelection.togglePage}
+                onClear={accountSelection.clear}
+                actions={[
+                  {
+                    id: "archive",
+                    label: "Archive selected",
+                    variant: "danger",
+                    onClick: () => setAccountBulkModalOpen(true),
+                  },
+                ]}
+              />
+              <BulkConfirmModal
+                open={accountBulkModalOpen}
+                resourceType="accounts"
+                action="archive"
+                ids={accountSelection.idsArray}
+                onClose={() => setAccountBulkModalOpen(false)}
+                onCompleted={() => {
+                  accountSelection.exitMode();
+                  void loadAll();
+                }}
+              />
             </div>
           )}
 
@@ -669,6 +725,7 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
           )}
           {activeTab === "automation" && <AutomationMCPPanel />}
           {activeTab === "settings" && <SettingsView accounts={accounts} />}
+          {activeTab === "trash" && <TrashView onRestored={loadAll} />}
           {activeTab === "assistant" && (
             <AIAssistantPanel
               initialPrompt={copilotInitialPrompt}

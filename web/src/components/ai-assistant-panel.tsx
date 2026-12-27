@@ -26,6 +26,8 @@ import {
 } from "@/lib/api-client";
 import { getAccessToken } from "@/lib/auth";
 import { API_BASE_URL } from "@/lib/env";
+import { useBulkSelection } from "@/lib/use-bulk-selection";
+import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import {
   Badge,
   Button,
@@ -79,6 +81,8 @@ export function AIAssistantPanel({
   const [memKey, setMemKey] = useState("");
   const [memContent, setMemContent] = useState("");
   const [memCategory, setMemCategory] = useState("preference");
+  const [convBulkOpen, setConvBulkOpen] = useState(false);
+  const convSel = useBulkSelection(conversations.map((c) => c.id));
   const consumedPromptRef = useRef<string | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const MAX_UI_MESSAGES = 100;
@@ -442,7 +446,18 @@ export function AIAssistantPanel({
       {subTab === "chat" && (
         <div className="grid gap-5 lg:grid-cols-12">
           <div className="lg:col-span-4">
-            <Panel title="Conversations" subtitle="Synced across web & mobile" noPadding>
+            <Panel
+              title="Conversations"
+              subtitle="Synced across web & mobile"
+              noPadding
+              action={
+                <SelectionToggleButton
+                  active={convSel.selectionMode}
+                  onToggle={convSel.toggleMode}
+                  disabled={conversations.length === 0}
+                />
+              }
+            >
               {conversations.length === 0 ? (
                 <p className="p-5 text-xs" style={{ color: "var(--text-muted)" }}>
                   Start a conversation to review your finances.
@@ -452,11 +467,20 @@ export function AIAssistantPanel({
                   {conversations.map((c) => {
                     const active = c.id === activeConvId;
                     return (
-                      <li key={c.id}>
+                      <li key={c.id} className="flex items-center gap-2 px-3">
+                        {convSel.selectionMode && (
+                          <input
+                            type="checkbox"
+                            checked={convSel.selectedIds.has(c.id)}
+                            onChange={() => convSel.toggle(c.id)}
+                            aria-label={`Select ${c.title}`}
+                            className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                          />
+                        )}
                         <button
                           type="button"
                           onClick={() => setActiveConvId(c.id)}
-                          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm cursor-pointer"
+                          className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-3 text-left text-sm cursor-pointer"
                           style={{
                             backgroundColor: active ? "var(--accent-soft)" : "transparent",
                             color: active ? "var(--accent)" : "var(--text)",
@@ -742,6 +766,32 @@ export function AIAssistantPanel({
           }
         }}
         onCancel={() => setConfirmApproval(null)}
+      />
+      <BulkActionToolbar
+        count={convSel.count}
+        allPageSelected={convSel.allPageSelected}
+        onTogglePage={convSel.togglePage}
+        onClear={convSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setConvBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={convBulkOpen}
+        resourceType="ai_conversations"
+        action="delete"
+        ids={convSel.idsArray}
+        onClose={() => setConvBulkOpen(false)}
+        onCompleted={() => {
+          convSel.exitMode();
+          setActiveConvId(null);
+          void loadBase();
+        }}
       />
     </div>
   );

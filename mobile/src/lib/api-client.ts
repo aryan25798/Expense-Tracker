@@ -339,7 +339,100 @@ export class ApiError extends Error {
   }
 }
 
-export const DEFAULT_API_BASE_URL = "http://10.0.2.2:8000";
+export const DEFAULT_API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_BASE_URL || "http://10.0.2.2:8000";
+
+export interface BulkActionResult {
+  job_id: string;
+  status: string;
+  resource_type: string;
+  action: string;
+  strategy: string;
+  total_count: number;
+  succeeded_count: number;
+  skipped_count: number;
+  failed_count: number;
+  message: string;
+}
+
+export interface MobileTrashItem {
+  id: string;
+  resource_type: string;
+  resource_id: string;
+  display_title: string;
+  display_subtitle: string | null;
+  deleted_at: string;
+  expires_at: string;
+}
+
+export async function executeBulkAction(
+  payload: {
+    resource_type: string;
+    action: "delete" | "archive" | "reverse" | "mark_read" | "restore" | "permanent_delete";
+    ids: string[];
+    reason?: string;
+    confirm_permanent?: boolean;
+  },
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<BulkActionResult> {
+  const res = await fetch(`${baseUrl}/api/v1/bulk/execute`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+      "Idempotency-Key": `mob-bulk-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Bulk action failed (HTTP ${res.status})`);
+  return (await res.json()) as BulkActionResult;
+}
+
+export async function listTrash(
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<{ items: MobileTrashItem[]; total_count: number }> {
+  const res = await fetch(`${baseUrl}/api/v1/trash?limit=30`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) throw new Error(`Could not load Trash (HTTP ${res.status})`);
+  return (await res.json()) as { items: MobileTrashItem[]; total_count: number };
+}
+
+export async function restoreTrash(
+  trashIds: string[],
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<BulkActionResult> {
+  const res = await fetch(`${baseUrl}/api/v1/trash/restore`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ trash_ids: trashIds }),
+  });
+  if (!res.ok) throw new Error(`Restore failed (HTTP ${res.status})`);
+  return (await res.json()) as BulkActionResult;
+}
+
+export async function purgeTrash(
+  trashIds: string[],
+  accessToken: string,
+  baseUrl: string = DEFAULT_API_BASE_URL,
+): Promise<BulkActionResult> {
+  const res = await fetch(`${baseUrl}/api/v1/trash/purge`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ trash_ids: trashIds, confirm_permanent: true }),
+  });
+  if (!res.ok) throw new Error(`Permanent delete failed (HTTP ${res.status})`);
+  return (await res.json()) as BulkActionResult;
+}
 
 function makeCorrelationId(): string {
   return `android-${Date.now()}-${Math.random().toString(16).slice(2)}`;

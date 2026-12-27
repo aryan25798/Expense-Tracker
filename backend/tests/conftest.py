@@ -22,6 +22,7 @@ from app.domains.auth import models as _auth_models  # noqa: F401
 from app.domains.automation import models as _automation_models  # noqa: F401
 from app.domains.bills import models as _bills_models  # noqa: F401
 from app.domains.budgets import models as _budgets_models  # noqa: F401
+from app.domains.bulk import models as _bulk_models  # noqa: F401
 from app.domains.credit_cards import models as _credit_cards_models  # noqa: F401
 from app.domains.documents import models as _documents_models  # noqa: F401
 from app.domains.goals import models as _goals_models  # noqa: F401

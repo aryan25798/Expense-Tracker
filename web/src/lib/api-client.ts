@@ -770,6 +770,84 @@ export interface AuditLogResponse {
   created_at: string;
 }
 
+export type BulkResourceType =
+  | "transactions"
+  | "accounts"
+  | "credit_cards"
+  | "loans"
+  | "subscriptions"
+  | "bills"
+  | "budgets"
+  | "goals"
+  | "investments"
+  | "tax_records"
+  | "insurance_policies"
+  | "documents"
+  | "notifications"
+  | "ai_conversations"
+  | "ai_memories"
+  | "automation_rules"
+  | "net_worth_snapshots";
+
+export type BulkActionType =
+  | "delete"
+  | "archive"
+  | "restore"
+  | "permanent_delete"
+  | "reverse"
+  | "mark_read";
+
+export interface BulkPreviewResponse {
+  resource_type: BulkResourceType;
+  action: BulkActionType;
+  strategy: "reverse" | "archive" | "soft_delete" | "permanent_delete" | "mark_read" | "restore";
+  total_matched: number;
+  eligible_count: number;
+  ineligible_count: number;
+  is_reversible: boolean;
+  requires_typed_confirmation: boolean;
+  explanation: string;
+  warnings: string[];
+}
+
+export interface BulkItemResult {
+  id: string;
+  status: "succeeded" | "skipped" | "failed";
+  reason: string | null;
+  label: string | null;
+}
+
+export interface BulkActionResponse {
+  job_id: string;
+  status: "queued" | "processing" | "completed" | "partial_failure" | "failed";
+  resource_type: string;
+  action: string;
+  strategy: string;
+  total_count: number;
+  succeeded_count: number;
+  skipped_count: number;
+  failed_count: number;
+  results: BulkItemResult[];
+  message: string;
+}
+
+export interface TrashItemResponse {
+  id: string;
+  resource_type: string;
+  resource_id: string;
+  display_title: string;
+  display_subtitle: string | null;
+  deleted_at: string;
+  expires_at: string;
+}
+
+export interface TrashListResponse {
+  items: TrashItemResponse[];
+  total_count: number;
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
 export interface FxRatesResponse {
   base: string;
   date: string;
@@ -1116,6 +1194,70 @@ export const apiClient = {
     const qs = base ? `?base=${encodeURIComponent(base)}` : "";
     return apiFetch<FxRatesResponse>(`/api/v1/market/fx${qs}`, { auth: true });
   },
+
+  previewBulkAction: (payload: {
+    resource_type: BulkResourceType;
+    action: BulkActionType;
+    ids?: string[];
+    select_all_matching?: boolean;
+    filters?: Record<string, unknown>;
+  }) => apiFetch<BulkPreviewResponse>("/api/v1/bulk/preview", { method: "POST", body: payload, auth: true }),
+
+  executeBulkAction: (
+    payload: {
+      resource_type: BulkResourceType;
+      action: BulkActionType;
+      ids?: string[];
+      select_all_matching?: boolean;
+      filters?: Record<string, unknown>;
+      reason?: string | null;
+      confirm_permanent?: boolean;
+    },
+    idempotencyKey?: string,
+  ) =>
+    apiFetch<BulkActionResponse>("/api/v1/bulk/execute", {
+      method: "POST",
+      body: payload,
+      auth: true,
+      idempotencyKey: idempotencyKey ?? generateId("bulk"),
+    }),
+
+  getBulkJob: (jobId: string) =>
+    apiFetch<BulkActionResponse>(`/api/v1/bulk/jobs/${jobId}`, { auth: true }),
+
+  listTrash: (params: {
+    resource_type?: string;
+    search?: string;
+    cursor?: string | null;
+    limit?: number;
+  } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.resource_type) qs.set("resource_type", params.resource_type);
+    if (params.search?.trim()) qs.set("search", params.search.trim());
+    if (params.cursor) qs.set("cursor", params.cursor);
+    qs.set("limit", String(params.limit ?? 30));
+    return apiFetch<TrashListResponse>(`/api/v1/trash?${qs.toString()}`, { auth: true });
+  },
+
+  restoreTrash: (trashIds: string[]) =>
+    apiFetch<BulkActionResponse>("/api/v1/trash/restore", {
+      method: "POST",
+      body: { trash_ids: trashIds },
+      auth: true,
+    }),
+
+  purgeTrash: (trashIds: string[], confirmPermanent: boolean) =>
+    apiFetch<BulkActionResponse>("/api/v1/trash/purge", {
+      method: "POST",
+      body: { trash_ids: trashIds, confirm_permanent: confirmPermanent },
+      auth: true,
+    }),
+
+  emptyTrash: (confirm: boolean) =>
+    apiFetch<BulkActionResponse>(`/api/v1/trash/empty?confirm=${confirm ? "true" : "false"}`, {
+      method: "DELETE",
+      auth: true,
+    }),
 
   simulateScenario: (payload: {
     current_net_worth: string;

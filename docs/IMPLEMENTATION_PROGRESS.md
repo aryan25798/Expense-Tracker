@@ -55,3 +55,34 @@ Derived from the full project analysis and audit report. Maintained across every
 | P3-05 | Live FX rates (ECB / Frankfurter + 6h cache + fallback) & live quote refresh (AMFI `mfapi.in` + Yahoo Finance v8 chart) | `backend/app/domains/market/*`, `backend/app/domains/investments/service.py`, `web/src/components/net-worth-view.tsx`, `phase3-panels.tsx` | Verified | `pytest` (79/79), Playwright E2E, browser QA (USD/EUR/GBP/SGD/AED rendered; Liabilities credit label fixed) |
 | P3-06 | Wealth & FIRE Scenario Simulator (monthly compounding + 4% safe withdrawal rule) | `backend/app/domains/analytics/schemas.py`, `service.py`, `router.py`, `web/src/components/analytics-notifications-panel.tsx` | Verified | `pytest` (79/79), Playwright E2E, browser QA (mobile 5-col grid fixed to `grid-cols-1 sm:grid-cols-2 lg:grid-cols-5`) |
 | P3-07 | Automated Playwright E2E (`web/e2e/smoke.spec.ts`) & Mobile unit tests (`mobile/tests/sync-logic.test.mjs`) | `web/playwright.config.ts`, `web/e2e/smoke.spec.ts`, `mobile/tests/sync-logic.test.mjs` | Tests passed | Playwright E2E `1 passed (19.3s)` via Edge; mobile `2/2 passed` |
+
+---
+
+## Bulk Selection, Bulk Actions & Central Trash System (Web + Android + Backend/Supabase RLS)
+
+**Database migrations:** `backend/alembic/versions/0011_trash_and_bulk_jobs.py` & `supabase/migrations/20261227000005_trash_and_bulk_jobs.sql` (applied live to Supabase `wycwovcfinqcrysubvuj` with `ENABLE` + `FORCE ROW LEVEL SECURITY` policies on `bulk_operation_jobs` and `trash_items`).
+
+| Module | Strategy | Reversible / Trash | Notes | Status |
+|---|---|---|---|---|
+| `transactions` | `reverse` | Balanced reversal entry (never hard-deleted) | Skips already-reversed; supports `select_all_matching` across filters & cross-page selection | Verified |
+| `accounts` | `archive` | `is_active = false` (restorable) | Preserves full ledger history | Verified |
+| `credit_cards` | `archive` | `is_active = false` (restorable) | Preserves statements & card payments | Verified |
+| `loans` | `archive` | `status = 'closed'` (restorable) | Preserves amortization & repayments | Verified |
+| `bills` | `soft_delete` | Trash (30-day retention) | Unpaid only; paid bills skipped (`Linked to posted payment transaction`) | Verified |
+| `subscriptions` | `soft_delete` | Trash (30-day retention) | Full snapshot restore | Verified |
+| `budgets` | `soft_delete` | Trash (30-day retention) | Validates/clears deleted `expense_account_id` on restore | Verified |
+| `goals` | `soft_delete` | Trash (30-day retention) | Validates/clears deleted `linked_account_id` on restore | Verified |
+| `investments` | `soft_delete` | Trash (30-day retention) | Serializes & restores child `investment_transactions` | Verified |
+| `tax_records` | `soft_delete` | Trash (30-day retention) | Full snapshot restore | Verified |
+| `insurance_policies` | `soft_delete` | Trash (30-day retention) | Full snapshot restore | Verified |
+| `documents` | `soft_delete` | Trash (30-day retention) | Captures extracted items; preserves already-imported ledger transactions | Verified |
+| `notifications` | `mark_read` / `soft_delete` | Trash (30-day retention) | Supports bulk mark read & bulk delete | Verified |
+| `ai_conversations` | `soft_delete` | Trash (30-day retention) | Captures & restores child `ai_messages` | Verified |
+| `ai_memories` | `soft_delete` | Trash (30-day retention) | Full snapshot restore | Verified |
+| `automation_rules` | `soft_delete` | Trash (30-day retention) | Protects internal `ai_action` approval anchor rule | Verified |
+| `net_worth_snapshots` | `soft_delete` | Trash (30-day retention) | Full snapshot restore | Verified |
+
+**Automated Test Results:**
+- **Backend:** `ruff check app tests` (`0`), `mypy app` (`0` issues / 160 files), `pytest -q` (**83/83 passed**, including 4 new tests in `backend/tests/test_bulk_and_trash.py`).
+- **Web:** `tsc --noEmit` (`0`), `eslint .` (`0` errors, `0` warnings), `next build` (`/` `116 kB`, First Load JS `219 kB`), **Playwright E2E** (`bulk-trash.spec.ts` + `smoke.spec.ts` → **2/2 passed**).
+- **Mobile:** `npm run typecheck` (`0`), `npm test` (**5/5 passed**, including 3 new tests in `mobile/tests/bulk-selection.test.mjs`).

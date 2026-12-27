@@ -16,6 +16,7 @@ from app.domains.auth.router import router as auth_router
 from app.domains.automation.router import router as automation_router
 from app.domains.bills.router import router as bills_router
 from app.domains.budgets.router import router as budgets_router
+from app.domains.bulk.router import router as bulk_router
 from app.domains.credit_cards.router import router as credit_cards_router
 from app.domains.documents.router import router as documents_router
 from app.domains.goals.router import router as goals_router
@@ -63,6 +64,7 @@ router.include_router(preferences_router)
 router.include_router(search_router)
 router.include_router(cron_router)
 router.include_router(market_router)
+router.include_router(bulk_router)
 
 PLANNED_MODULES: list[dict[str, Any]] = [
     {"name": "auth", "phase": 1, "status": "active"},

@@ -11,6 +11,8 @@ import {
 } from "@/lib/api-client";
 import { formatDate, formatMoney } from "@/lib/format";
 import { usePreferences } from "@/lib/preferences";
+import { useBulkSelection } from "@/lib/use-bulk-selection";
+import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import { UtilizationMeter } from "./ui/charts";
 import {
   Badge,
@@ -51,6 +53,8 @@ export function GoalsPanel({
   const [contribAmounts, setContribAmounts] = useState<Record<string, string>>({});
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const sel = useBulkSelection(goals.map((g) => g.id));
 
   const assetAccounts = accounts.filter((a) => a.account_type === "asset");
 
@@ -233,7 +237,18 @@ export function GoalsPanel({
       <div className="space-y-4 lg:col-span-8">
         {error && <ErrorBanner message={error} onRetry={() => void loadGoals()} />}
 
-        <Panel title="Financial Goals" subtitle={`${goals.length} target${goals.length === 1 ? "" : "s"}`} noPadding>
+        <Panel
+          title="Financial Goals"
+          subtitle={`${goals.length} target${goals.length === 1 ? "" : "s"}`}
+          noPadding
+          action={
+            <SelectionToggleButton
+              active={sel.selectionMode}
+              onToggle={sel.toggleMode}
+              disabled={goals.length === 0}
+            />
+          }
+        >
           {loading ? (
             <SkeletonRows count={4} />
           ) : goals.length === 0 ? (
@@ -247,27 +262,38 @@ export function GoalsPanel({
               {goals.map((g) => (
                 <li key={g.id} className="space-y-3 p-5" style={{ borderColor: "var(--border)" }}>
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-semibold" style={{ color: "var(--text)" }}>
-                          {g.name}
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      {sel.selectionMode && (
+                        <input
+                          type="checkbox"
+                          checked={sel.selectedIds.has(g.id)}
+                          onChange={() => sel.toggle(g.id)}
+                          aria-label={`Select ${g.name}`}
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                        />
+                      )}
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold" style={{ color: "var(--text)" }}>
+                            {g.name}
+                          </p>
+                          <Badge tone={g.status === "achieved" ? "positive" : g.status === "paused" ? "warning" : "info"}>
+                            {g.status}
+                          </Badge>
+                          <Badge>
+                            {g.progress_source === "linked_account"
+                              ? `Linked: ${g.linked_account_name ?? "Account"}`
+                              : "Manual"}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                          {g.goal_type.replaceAll("_", " ")}
+                          {g.target_date ? ` · Target ${formatDate(g.target_date, prefs.date_format)}` : ""}
+                          {g.monthly_required
+                            ? ` · Needs ${formatMoney(g.monthly_required, g.currency, prefs.number_locale)}/mo`
+                            : ""}
                         </p>
-                        <Badge tone={g.status === "achieved" ? "positive" : g.status === "paused" ? "warning" : "info"}>
-                          {g.status}
-                        </Badge>
-                        <Badge>
-                          {g.progress_source === "linked_account"
-                            ? `Linked: ${g.linked_account_name ?? "Account"}`
-                            : "Manual"}
-                        </Badge>
                       </div>
-                      <p className="mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
-                        {g.goal_type.replaceAll("_", " ")}
-                        {g.target_date ? ` · Target ${formatDate(g.target_date, prefs.date_format)}` : ""}
-                        {g.monthly_required
-                          ? ` · Needs ${formatMoney(g.monthly_required, g.currency, prefs.number_locale)}/mo`
-                          : ""}
-                      </p>
                     </div>
                     <div className="text-right">
                       <p className="font-mono-num text-sm font-semibold" style={{ color: "var(--text)" }}>
@@ -358,12 +384,38 @@ export function GoalsPanel({
       <ConfirmDialog
         open={deleteId !== null}
         title="Delete goal?"
-        description="This permanently removes the goal tracking record. Linked ledger accounts and transactions are untouched."
+        description="Moves this goal to Trash for 30 days. Linked ledger accounts and transactions are untouched."
         confirmLabel="Delete goal"
         danger
         loading={deleting}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteId(null)}
+      />
+
+      <BulkActionToolbar
+        count={sel.count}
+        allPageSelected={sel.allPageSelected}
+        onTogglePage={sel.togglePage}
+        onClear={sel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={bulkOpen}
+        resourceType="goals"
+        action="delete"
+        ids={sel.idsArray}
+        onClose={() => setBulkOpen(false)}
+        onCompleted={() => {
+          sel.exitMode();
+          void loadGoals();
+        }}
       />
     </div>
   );

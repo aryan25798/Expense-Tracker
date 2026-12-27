@@ -5,7 +5,9 @@ import { Bell, CheckCheck, ExternalLink, RefreshCw, Trash2 } from "lucide-react"
 import { apiClient, ApiError, type NotificationResponse } from "@/lib/api-client";
 import { formatDate } from "@/lib/format";
 import { usePreferences } from "@/lib/preferences";
+import { useBulkSelection } from "@/lib/use-bulk-selection";
 import type { WorkspaceTab } from "./app-shell";
+import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import { PaginationBar } from "./ui/pagination";
 import { Badge, Button, Drawer, EmptyState, ErrorBanner, SkeletonRows } from "./ui/primitives";
 import { useToast } from "./ui/toast";
@@ -35,6 +37,8 @@ export function NotificationCenterDrawer({
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [bulkAction, setBulkAction] = useState<"mark_read" | "delete" | null>(null);
+  const sel = useBulkSelection(items.map((n) => n.id));
 
   const load = useCallback(
     async (cursor: string | null, replace: boolean) => {
@@ -168,6 +172,11 @@ export function NotificationCenterDrawer({
           >
             Unread only
           </button>
+          <SelectionToggleButton
+            active={sel.selectionMode}
+            onToggle={sel.toggleMode}
+            disabled={items.length === 0}
+          />
         </div>
 
         {error && <ErrorBanner message={error} onRetry={() => void load(null, true)} />}
@@ -193,6 +202,15 @@ export function NotificationCenterDrawer({
                   }}
                 >
                   <div className="flex items-start justify-between gap-2">
+                    {sel.selectionMode && (
+                      <input
+                        type="checkbox"
+                        checked={sel.selectedIds.has(n.id)}
+                        onChange={() => sel.toggle(n.id)}
+                        aria-label={`Select ${n.title}`}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleRead(n)}
@@ -243,6 +261,37 @@ export function NotificationCenterDrawer({
             />
           </div>
         )}
+        <BulkActionToolbar
+          count={sel.count}
+          allPageSelected={sel.allPageSelected}
+          onTogglePage={sel.togglePage}
+          onClear={sel.clear}
+          actions={[
+            {
+              id: "mark_read",
+              label: "Mark read",
+              variant: "secondary",
+              onClick: () => setBulkAction("mark_read"),
+            },
+            {
+              id: "delete",
+              label: "Delete",
+              variant: "danger",
+              onClick: () => setBulkAction("delete"),
+            },
+          ]}
+        />
+        <BulkConfirmModal
+          open={bulkAction !== null}
+          resourceType="notifications"
+          action={bulkAction ?? "mark_read"}
+          ids={sel.idsArray}
+          onClose={() => setBulkAction(null)}
+          onCompleted={() => {
+            sel.exitMode();
+            void load(null, true);
+          }}
+        />
       </div>
     </Drawer>
   );

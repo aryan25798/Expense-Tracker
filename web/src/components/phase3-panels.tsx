@@ -13,6 +13,8 @@ import {
   type TaxRecordResponse,
   type TaxSummaryResponse,
 } from "@/lib/api-client";
+import { useBulkSelection } from "@/lib/use-bulk-selection";
+import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import { AllocationBar } from "./ui/charts";
 import {
   Badge,
@@ -54,6 +56,9 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
   const [txQty, setTxQty] = useState("");
   const [txPrice, setTxPrice] = useState("");
   const [txTotal, setTxTotal] = useState("");
+
+  const [invBulkOpen, setInvBulkOpen] = useState(false);
+  const invSel = useBulkSelection((data?.holdings ?? []).map((h) => h.id));
 
   const load = useCallback(async () => {
     setError(null);
@@ -153,6 +158,13 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
           subtitle="Valuation source clearly distinguishes manual, estimated, and market prices"
           className="lg:col-span-2"
           noPadding
+          action={
+            <SelectionToggleButton
+              active={invSel.selectionMode}
+              onToggle={invSel.toggleMode}
+              disabled={!data || data.holdings.length === 0}
+            />
+          }
         >
           {!data ? (
             <SkeletonRows count={3} />
@@ -169,11 +181,21 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
                   key={h.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate font-semibold" style={{ color: "var(--text)" }}>
-                        {h.name}
-                      </p>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {invSel.selectionMode && (
+                      <input
+                        type="checkbox"
+                        checked={invSel.selectedIds.has(h.id)}
+                        onChange={() => invSel.toggle(h.id)}
+                        aria-label={`Select ${h.name}`}
+                        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate font-semibold" style={{ color: "var(--text)" }}>
+                          {h.name}
+                        </p>
                       <Badge tone={h.valuation_source === "verified_market" ? "positive" : "neutral"}>
                         {h.valuation_source.replace("_", " ")}
                       </Badge>
@@ -181,6 +203,7 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
                     <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
                       {h.asset_class.replace("_", " ")} · {h.quantity} units
                     </p>
+                  </div>
                   </div>
                   <div className="text-right">
                     <p className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
@@ -396,6 +419,31 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
           </form>
         </Panel>
       </div>
+      <BulkActionToolbar
+        count={invSel.count}
+        allPageSelected={invSel.allPageSelected}
+        onTogglePage={invSel.togglePage}
+        onClear={invSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setInvBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={invBulkOpen}
+        resourceType="investments"
+        action="delete"
+        ids={invSel.idsArray}
+        onClose={() => setInvBulkOpen(false)}
+        onCompleted={() => {
+          invSel.exitMode();
+          void load();
+        }}
+      />
     </div>
   );
 }
@@ -425,6 +473,8 @@ export function LoansPanel({
   const [repInterest, setRepInterest] = useState("");
   const assetAccounts = accounts.filter((a) => a.account_type === "asset" && a.is_active);
   const [repSourceId, setRepSourceId] = useState(assetAccounts[0]?.id ?? "");
+  const [loanBulkOpen, setLoanBulkOpen] = useState(false);
+  const loanSel = useBulkSelection((data?.loans ?? []).map((l) => l.id));
 
   async function toggleSchedule(loanId: string) {
     if (expandedLoanId === loanId) {
@@ -520,6 +570,13 @@ export function LoansPanel({
           subtitle="Principal balances, rates, tenures, and EMIs"
           className="lg:col-span-2"
           noPadding
+          action={
+            <SelectionToggleButton
+              active={loanSel.selectionMode}
+              onToggle={loanSel.toggleMode}
+              disabled={!data || data.loans.length === 0}
+            />
+          }
         >
           {!data ? (
             <SkeletonRows count={3} />
@@ -536,16 +593,27 @@ export function LoansPanel({
                   key={loan.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="truncate font-semibold" style={{ color: "var(--text)" }}>
-                        {loan.lender} {loan.loan_name}
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {loanSel.selectionMode && (
+                      <input
+                        type="checkbox"
+                        checked={loanSel.selectedIds.has(loan.id)}
+                        onChange={() => loanSel.toggle(loan.id)}
+                        aria-label={`Select ${loan.loan_name}`}
+                        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate font-semibold" style={{ color: "var(--text)" }}>
+                          {loan.lender} {loan.loan_name}
+                        </p>
+                        <Badge>{loan.status}</Badge>
+                      </div>
+                      <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                        {loan.loan_type} · {loan.annual_interest_rate}% · {loan.tenure_months} mo
                       </p>
-                      <Badge>{loan.status}</Badge>
                     </div>
-                    <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
-                      {loan.loan_type} · {loan.annual_interest_rate}% · {loan.tenure_months} mo
-                    </p>
                   </div>
                   <div className="text-right">
                     <p className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
@@ -739,6 +807,32 @@ export function LoansPanel({
           </form>
         </Panel>
       </div>
+      <BulkActionToolbar
+        count={loanSel.count}
+        allPageSelected={loanSel.allPageSelected}
+        onTogglePage={loanSel.togglePage}
+        onClear={loanSel.clear}
+        actions={[
+          {
+            id: "archive",
+            label: "Archive / close selected",
+            variant: "danger",
+            onClick: () => setLoanBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={loanBulkOpen}
+        resourceType="loans"
+        action="archive"
+        ids={loanSel.idsArray}
+        onClose={() => setLoanBulkOpen(false)}
+        onCompleted={() => {
+          loanSel.exitMode();
+          void load();
+          void onChanged();
+        }}
+      />
     </div>
   );
 }
@@ -751,6 +845,8 @@ export function TaxPanel({ currency }: { currency: string }) {
   const [recordType, setRecordType] = useState("income_salary");
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
+  const [taxBulkOpen, setTaxBulkOpen] = useState(false);
+  const taxSel = useBulkSelection(records.map((r) => r.id));
 
   const load = useCallback(async () => {
     setError(null);
@@ -886,6 +982,13 @@ export function TaxPanel({ currency }: { currency: string }) {
         title={`Tax records (${records.length})`}
         subtitle={`Saved entries for ${fy}`}
         noPadding
+        action={
+          <SelectionToggleButton
+            active={taxSel.selectionMode}
+            onToggle={taxSel.toggleMode}
+            disabled={records.length === 0}
+          />
+        }
       >
         {records.length === 0 ? (
           <p className="p-5 text-xs" style={{ color: "var(--text-muted)" }}>
@@ -899,13 +1002,24 @@ export function TaxPanel({ currency }: { currency: string }) {
                 className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-sm"
                 style={{ borderColor: "var(--border)" }}
               >
-                <div className="min-w-0">
-                  <p className="truncate font-medium" style={{ color: "var(--text)" }}>
-                    {rec.title}
-                  </p>
-                  <p className="text-xs capitalize" style={{ color: "var(--text-muted)" }}>
-                    {rec.record_type.replaceAll("_", " ")}
-                  </p>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {taxSel.selectionMode && (
+                    <input
+                      type="checkbox"
+                      checked={taxSel.selectedIds.has(rec.id)}
+                      onChange={() => taxSel.toggle(rec.id)}
+                      aria-label={`Select ${rec.title}`}
+                      className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate font-medium" style={{ color: "var(--text)" }}>
+                      {rec.title}
+                    </p>
+                    <p className="text-xs capitalize" style={{ color: "var(--text-muted)" }}>
+                      {rec.record_type.replaceAll("_", " ")}
+                    </p>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
@@ -930,6 +1044,31 @@ export function TaxPanel({ currency }: { currency: string }) {
           </ul>
         )}
       </Panel>
+      <BulkActionToolbar
+        count={taxSel.count}
+        allPageSelected={taxSel.allPageSelected}
+        onTogglePage={taxSel.togglePage}
+        onClear={taxSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setTaxBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={taxBulkOpen}
+        resourceType="tax_records"
+        action="delete"
+        ids={taxSel.idsArray}
+        onClose={() => setTaxBulkOpen(false)}
+        onCompleted={() => {
+          taxSel.exitMode();
+          void load();
+        }}
+      />
     </div>
   );
 }
@@ -944,6 +1083,8 @@ export function InsurancePanel({ currency }: { currency: string }) {
   const [sumAssured, setSumAssured] = useState("");
   const [premium, setPremium] = useState("");
   const [renewalDate, setRenewalDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [insBulkOpen, setInsBulkOpen] = useState(false);
+  const insSel = useBulkSelection((data?.policies ?? []).map((p) => p.id));
 
   const load = useCallback(async () => {
     setError(null);
@@ -1007,6 +1148,13 @@ export function InsurancePanel({ currency }: { currency: string }) {
           subtitle="Coverage amounts, annualized premiums, and renewal dates"
           className="lg:col-span-2"
           noPadding
+          action={
+            <SelectionToggleButton
+              active={insSel.selectionMode}
+              onToggle={insSel.toggleMode}
+              disabled={!data || data.policies.length === 0}
+            />
+          }
         >
           {!data ? (
             <SkeletonRows count={3} />
@@ -1023,13 +1171,24 @@ export function InsurancePanel({ currency }: { currency: string }) {
                   key={p.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
                 >
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold" style={{ color: "var(--text)" }}>
-                      {p.insurer} — {p.policy_name}
-                    </p>
-                    <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
-                      {p.policy_type.replace("_", " ")} · {p.policy_number_masked} · Renews {p.renewal_date}
-                    </p>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {insSel.selectionMode && (
+                      <input
+                        type="checkbox"
+                        checked={insSel.selectedIds.has(p.id)}
+                        onChange={() => insSel.toggle(p.id)}
+                        aria-label={`Select ${p.policy_name}`}
+                        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold" style={{ color: "var(--text)" }}>
+                        {p.insurer} — {p.policy_name}
+                      </p>
+                      <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                        {p.policy_type.replace("_", " ")} · {p.policy_number_masked} · Renews {p.renewal_date}
+                      </p>
+                    </div>
                   </div>
                   <div className="text-right">
                     <p className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
@@ -1146,6 +1305,31 @@ export function InsurancePanel({ currency }: { currency: string }) {
           </form>
         </Panel>
       </div>
+      <BulkActionToolbar
+        count={insSel.count}
+        allPageSelected={insSel.allPageSelected}
+        onTogglePage={insSel.togglePage}
+        onClear={insSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setInsBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={insBulkOpen}
+        resourceType="insurance_policies"
+        action="delete"
+        ids={insSel.idsArray}
+        onClose={() => setInsBulkOpen(false)}
+        onCompleted={() => {
+          insSel.exitMode();
+          void load();
+        }}
+      />
     </div>
   );
 }

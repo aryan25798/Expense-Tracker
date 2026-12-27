@@ -13,6 +13,8 @@ import {
   type StatementResponse,
   type SubscriptionsSummaryResponse,
 } from "@/lib/api-client";
+import { useBulkSelection } from "@/lib/use-bulk-selection";
+import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import { UtilizationMeter } from "./ui/charts";
 import {
   Badge,
@@ -130,6 +132,9 @@ export function CreditCardsPanel({
     }
   }
 
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const sel = useBulkSelection((data?.cards ?? []).map((c) => c.id));
+
   const load = useCallback(async () => {
     setError(null);
     try {
@@ -194,6 +199,13 @@ export function CreditCardsPanel({
           subtitle="Balances, credit limits, billing cycles, and utilization"
           className="lg:col-span-2"
           noPadding
+          action={
+            <SelectionToggleButton
+              active={sel.selectionMode}
+              onToggle={sel.toggleMode}
+              disabled={!data || data.cards.length === 0}
+            />
+          }
         >
           {!data ? (
             <SkeletonRows count={3} />
@@ -208,13 +220,24 @@ export function CreditCardsPanel({
               {data?.cards.map((card) => (
                 <li key={card.id} className="space-y-2.5 px-5 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold" style={{ color: "var(--text)" }}>
-                        {card.issuer} {card.card_name} ••{card.last4}
-                      </p>
-                      <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
-                        Billing day {card.billing_day} · Due day {card.due_day}
-                      </p>
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {sel.selectionMode && (
+                        <input
+                          type="checkbox"
+                          checked={sel.selectedIds.has(card.id)}
+                          onChange={() => sel.toggle(card.id)}
+                          aria-label={`Select ${card.card_name}`}
+                          className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold" style={{ color: "var(--text)" }}>
+                          {card.issuer} {card.card_name} ••{card.last4}
+                        </p>
+                        <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
+                          Billing day {card.billing_day} · Due day {card.due_day}
+                        </p>
+                      </div>
                     </div>
                     <div className="text-right">
                       <p className="num-tabular text-sm font-semibold" style={{ color: "var(--text)" }}>
@@ -437,6 +460,32 @@ export function CreditCardsPanel({
           </form>
         </Panel>
       </div>
+      <BulkActionToolbar
+        count={sel.count}
+        allPageSelected={sel.allPageSelected}
+        onTogglePage={sel.togglePage}
+        onClear={sel.clear}
+        actions={[
+          {
+            id: "archive",
+            label: "Archive selected",
+            variant: "danger",
+            onClick: () => setBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={bulkOpen}
+        resourceType="credit_cards"
+        action="archive"
+        ids={sel.idsArray}
+        onClose={() => setBulkOpen(false)}
+        onCompleted={() => {
+          sel.exitMode();
+          void load();
+          void onChanged();
+        }}
+      />
     </div>
   );
 }
@@ -482,6 +531,9 @@ export function SubscriptionsPanel({ currency }: { currency: string }) {
     }
   }
 
+  const [subBulkOpen, setSubBulkOpen] = useState(false);
+  const subSel = useBulkSelection((data?.subscriptions ?? []).map((s) => s.id));
+
   async function toggleStatus(id: string, status: "active" | "cancelled") {
     try {
       await apiClient.updateSubscription(id, { status });
@@ -509,6 +561,13 @@ export function SubscriptionsPanel({ currency }: { currency: string }) {
           subtitle="Recurring services, renewals, and price changes"
           className="lg:col-span-2"
           noPadding
+          action={
+            <SelectionToggleButton
+              active={subSel.selectionMode}
+              onToggle={subSel.toggleMode}
+              disabled={!data || data.subscriptions.length === 0}
+            />
+          }
         >
           {!data ? (
             <SkeletonRows count={3} />
@@ -525,11 +584,21 @@ export function SubscriptionsPanel({ currency }: { currency: string }) {
                   key={sub.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate font-medium" style={{ color: "var(--text)" }}>
-                        {sub.provider}
-                      </span>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {subSel.selectionMode && (
+                      <input
+                        type="checkbox"
+                        checked={subSel.selectedIds.has(sub.id)}
+                        onChange={() => subSel.toggle(sub.id)}
+                        aria-label={`Select ${sub.provider}`}
+                        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-medium" style={{ color: "var(--text)" }}>
+                          {sub.provider}
+                        </span>
                       <Badge tone={sub.status === "active" ? "positive" : "neutral"}>
                         {sub.status}
                       </Badge>
@@ -540,6 +609,7 @@ export function SubscriptionsPanel({ currency }: { currency: string }) {
                     <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
                       {sub.billing_cycle} · Renews {sub.next_renewal_date}
                     </p>
+                  </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
@@ -630,6 +700,31 @@ export function SubscriptionsPanel({ currency }: { currency: string }) {
           </form>
         </Panel>
       </div>
+      <BulkActionToolbar
+        count={subSel.count}
+        allPageSelected={subSel.allPageSelected}
+        onTogglePage={subSel.togglePage}
+        onClear={subSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setSubBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={subBulkOpen}
+        resourceType="subscriptions"
+        action="delete"
+        ids={subSel.idsArray}
+        onClose={() => setSubBulkOpen(false)}
+        onCompleted={() => {
+          subSel.exitMode();
+          void load();
+        }}
+      />
     </div>
   );
 }
@@ -648,6 +743,9 @@ export function BudgetsPanel({ currency, accounts }: { currency: string; account
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10);
   });
+
+  const [budBulkOpen, setBudBulkOpen] = useState(false);
+  const budSel = useBulkSelection((data?.budgets ?? []).map((b) => b.id));
 
   const load = useCallback(async () => {
     setError(null);
@@ -696,6 +794,13 @@ export function BudgetsPanel({ currency, accounts }: { currency: string; account
           subtitle="Spending limits computed directly from posted ledger entries"
           className="lg:col-span-2"
           noPadding
+          action={
+            <SelectionToggleButton
+              active={budSel.selectionMode}
+              onToggle={budSel.toggleMode}
+              disabled={!data || data.budgets.length === 0}
+            />
+          }
         >
           {!data ? (
             <SkeletonRows count={3} />
@@ -710,16 +815,27 @@ export function BudgetsPanel({ currency, accounts }: { currency: string; account
               {data?.budgets.map((b) => (
                 <li key={b.id} className="space-y-2.5 px-5 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate font-semibold" style={{ color: "var(--text)" }}>
-                          {b.name}
-                        </span>
-                        {b.is_over_budget && <Badge tone="negative">Over budget</Badge>}
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {budSel.selectionMode && (
+                        <input
+                          type="checkbox"
+                          checked={budSel.selectedIds.has(b.id)}
+                          onChange={() => budSel.toggle(b.id)}
+                          aria-label={`Select ${b.name}`}
+                          className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate font-semibold" style={{ color: "var(--text)" }}>
+                            {b.name}
+                          </span>
+                          {b.is_over_budget && <Badge tone="negative">Over budget</Badge>}
+                        </div>
+                        <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
+                          {b.start_date} to {b.end_date}
+                        </p>
                       </div>
-                      <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
-                        {b.start_date} to {b.end_date}
-                      </p>
                     </div>
                     <div className="flex items-center gap-2">
                       <span
@@ -820,6 +936,31 @@ export function BudgetsPanel({ currency, accounts }: { currency: string; account
           </form>
         </Panel>
       </div>
+      <BulkActionToolbar
+        count={budSel.count}
+        allPageSelected={budSel.allPageSelected}
+        onTogglePage={budSel.togglePage}
+        onClear={budSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setBudBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={budBulkOpen}
+        resourceType="budgets"
+        action="delete"
+        ids={budSel.idsArray}
+        onClose={() => setBudBulkOpen(false)}
+        onCompleted={() => {
+          budSel.exitMode();
+          void load();
+        }}
+      />
     </div>
   );
 }
@@ -842,6 +983,9 @@ export function BillsPanel({
   const [dueDate, setDueDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [paySourceId, setPaySourceId] = useState("");
   const [payExpenseId, setPayExpenseId] = useState("");
+
+  const [billBulkOpen, setBillBulkOpen] = useState(false);
+  const billSel = useBulkSelection((data?.bills ?? []).map((b) => b.id));
 
   const load = useCallback(async () => {
     setError(null);
@@ -912,6 +1056,13 @@ export function BillsPanel({
           subtitle="Track due dates and post payments straight to your ledger"
           className="lg:col-span-2"
           noPadding
+          action={
+            <SelectionToggleButton
+              active={billSel.selectionMode}
+              onToggle={billSel.toggleMode}
+              disabled={!data || data.bills.length === 0}
+            />
+          }
         >
           <div
             className="grid gap-3 border-b px-5 py-3.5 sm:grid-cols-2"
@@ -958,26 +1109,37 @@ export function BillsPanel({
                   key={bill.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate font-medium" style={{ color: "var(--text)" }}>
-                        {bill.title}
-                      </span>
-                      <Badge
-                        tone={
-                          bill.status === "paid"
-                            ? "positive"
-                            : bill.status === "overdue"
-                              ? "negative"
-                              : "warning"
-                        }
-                      >
-                        {bill.status}
-                      </Badge>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {billSel.selectionMode && (
+                      <input
+                        type="checkbox"
+                        checked={billSel.selectedIds.has(bill.id)}
+                        onChange={() => billSel.toggle(bill.id)}
+                        aria-label={`Select ${bill.title}`}
+                        className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-medium" style={{ color: "var(--text)" }}>
+                          {bill.title}
+                        </span>
+                        <Badge
+                          tone={
+                            bill.status === "paid"
+                              ? "positive"
+                              : bill.status === "overdue"
+                                ? "negative"
+                                : "warning"
+                          }
+                        >
+                          {bill.status}
+                        </Badge>
+                      </div>
+                      <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
+                        {bill.category} · Due {bill.due_date} · {bill.recurrence.replace("_", " ")}
+                      </p>
                     </div>
-                    <p className="num-tabular mt-0.5 text-xs" style={{ color: "var(--text-muted)" }}>
-                      {bill.category} · Due {bill.due_date} · {bill.recurrence.replace("_", " ")}
-                    </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-3">
                     <span className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
@@ -1077,6 +1239,32 @@ export function BillsPanel({
           </form>
         </Panel>
       </div>
+      <BulkActionToolbar
+        count={billSel.count}
+        allPageSelected={billSel.allPageSelected}
+        onTogglePage={billSel.togglePage}
+        onClear={billSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setBillBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={billBulkOpen}
+        resourceType="bills"
+        action="delete"
+        ids={billSel.idsArray}
+        onClose={() => setBillBulkOpen(false)}
+        onCompleted={() => {
+          billSel.exitMode();
+          void load();
+          void onChanged();
+        }}
+      />
     </div>
   );
 }

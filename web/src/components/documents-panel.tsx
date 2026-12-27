@@ -9,6 +9,8 @@ import {
   type DocumentDetailResponse,
   type DocumentResponse,
 } from "@/lib/api-client";
+import { useBulkSelection } from "@/lib/use-bulk-selection";
+import { BulkActionToolbar, BulkConfirmModal, SelectionToggleButton } from "./ui/bulk-action-bar";
 import {
   Badge,
   Button,
@@ -37,6 +39,8 @@ export function DocumentsPanel({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [docBulkOpen, setDocBulkOpen] = useState(false);
+  const docSel = useBulkSelection(docs.map((d) => d.id));
 
   const loadDocs = useCallback(async () => {
     setError(null);
@@ -176,6 +180,13 @@ export function DocumentsPanel({
           subtitle="Select a document to review extracted items before importing"
           className="lg:col-span-2"
           noPadding
+          action={
+            <SelectionToggleButton
+              active={docSel.selectionMode}
+              onToggle={docSel.toggleMode}
+              disabled={docs.length === 0}
+            />
+          }
         >
           {docs.length === 0 ? (
             <EmptyState
@@ -186,11 +197,20 @@ export function DocumentsPanel({
           ) : (
             <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
               {docs.map((d) => (
-                <li key={d.id}>
+                <li key={d.id} className="flex items-center gap-2 px-5 py-1">
+                  {docSel.selectionMode && (
+                    <input
+                      type="checkbox"
+                      checked={docSel.selectedIds.has(d.id)}
+                      onChange={() => docSel.toggle(d.id)}
+                      aria-label={`Select ${d.filename}`}
+                      className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={() => void openDoc(d.id)}
-                    className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)] cursor-pointer"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-[var(--surface-subtle)] cursor-pointer"
                   >
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium" style={{ color: "var(--text)" }}>
@@ -309,6 +329,32 @@ export function DocumentsPanel({
           </ul>
         </Panel>
       )}
+      <BulkActionToolbar
+        count={docSel.count}
+        allPageSelected={docSel.allPageSelected}
+        onTogglePage={docSel.togglePage}
+        onClear={docSel.clear}
+        actions={[
+          {
+            id: "delete",
+            label: "Delete selected",
+            variant: "danger",
+            onClick: () => setDocBulkOpen(true),
+          },
+        ]}
+      />
+      <BulkConfirmModal
+        open={docBulkOpen}
+        resourceType="documents"
+        action="delete"
+        ids={docSel.idsArray}
+        onClose={() => setDocBulkOpen(false)}
+        onCompleted={() => {
+          docSel.exitMode();
+          setSelected(null);
+          void loadDocs();
+        }}
+      />
     </div>
   );
 }
