@@ -17,7 +17,8 @@ export interface LocalFirstTransactionInput {
   amount: string;
   currency: string;
   source_account_id: string;
-  destination_account_id: string;
+  destination_account_id?: string | null;
+  splits?: Array<{ destination_account_id: string; amount: string }>;
   description: string;
   merchant?: string | null;
   occurred_at?: string;

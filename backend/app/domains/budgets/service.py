@@ -160,6 +160,31 @@ async def create_budget(
     return _to_response(budget, spent)
 
 
+async def delete_budget(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    budget_id: uuid.UUID,
+) -> None:
+    budget = (
+        await session.execute(
+            select(Budget).where(Budget.id == budget_id, Budget.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if budget is None:
+        raise NotFoundError("Budget not found.", code="BUDGET_NOT_FOUND")
+    await session.delete(budget)
+    await record_audit_log(
+        session,
+        user_id=user_id,
+        action="budget.delete",
+        resource_type="budget",
+        resource_id=budget_id,
+        details={"name": budget.name},
+    )
+    await session.commit()
+
+
 async def list_budgets(
     session: AsyncSession,
     *,

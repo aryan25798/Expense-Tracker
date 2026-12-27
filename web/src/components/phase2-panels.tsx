@@ -555,6 +555,19 @@ export function SubscriptionsPanel({ currency }: { currency: string }) {
                     >
                       {sub.status === "active" ? "Cancel" : "Reactivate"}
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        void (async () => {
+                          if (!window.confirm(`Delete subscription "${sub.provider}"?`)) return;
+                          await apiClient.deleteSubscription(sub.id);
+                          await load();
+                        })()
+                      }
+                    >
+                      Delete
+                    </Button>
                   </div>
                 </li>
               ))}
@@ -708,12 +721,27 @@ export function BudgetsPanel({ currency, accounts }: { currency: string; account
                         {b.start_date} to {b.end_date}
                       </p>
                     </div>
-                    <span
-                      className="num-tabular font-semibold"
-                      style={{ color: b.is_over_budget ? "var(--neg-text)" : "var(--text)" }}
-                    >
-                      {fmt(b.spent_amount, b.currency)} / {fmt(b.amount_limit, b.currency)} ({b.utilization_pct}%)
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="num-tabular font-semibold"
+                        style={{ color: b.is_over_budget ? "var(--neg-text)" : "var(--text)" }}
+                      >
+                        {fmt(b.spent_amount, b.currency)} / {fmt(b.amount_limit, b.currency)} ({b.utilization_pct}%)
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() =>
+                          void (async () => {
+                            if (!window.confirm(`Delete budget "${b.name}"?`)) return;
+                            await apiClient.deleteBudget(b.id);
+                            await load();
+                          })()
+                        }
+                      >
+                        Delete
+                      </Button>
+                    </div>
                   </div>
                   <UtilizationMeter
                     value={Number(b.spent_amount)}
@@ -956,9 +984,24 @@ export function BillsPanel({
                       {fmt(bill.amount, bill.currency)}
                     </span>
                     {bill.status !== "paid" && (
-                      <Button size="sm" onClick={() => void handlePay(bill.id)}>
-                        Pay
-                      </Button>
+                      <>
+                        <Button size="sm" onClick={() => void handlePay(bill.id)}>
+                          Pay
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            void (async () => {
+                              if (!window.confirm(`Delete unpaid bill "${bill.title}"?`)) return;
+                              await apiClient.deleteBill(bill.id);
+                              await load();
+                            })()
+                          }
+                        >
+                          Delete
+                        </Button>
+                      </>
                     )}
                   </div>
                 </li>

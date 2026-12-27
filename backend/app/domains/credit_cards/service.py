@@ -17,6 +17,7 @@ from app.domains.credit_cards.schemas import (
     CreditCardCreateRequest,
     CreditCardResponse,
     CreditCardsSummaryResponse,
+    CreditCardUpdateRequest,
     StatementCreateRequest,
     StatementPayRequest,
     StatementResponse,
@@ -153,6 +154,52 @@ async def create_credit_card(
 
     balances = await compute_account_balances(session, user_id=user_id, accounts=[account])
     return _to_card_response(card, balances.get(account.id, Decimal("0.0000")))
+
+
+async def update_credit_card(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    card_id: uuid.UUID,
+    payload: CreditCardUpdateRequest,
+) -> CreditCardResponse:
+    card = (
+        await session.execute(
+            select(CreditCard).where(CreditCard.id == card_id, CreditCard.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if card is None:
+        raise NotFoundError("Credit card not found.", code="CREDIT_CARD_NOT_FOUND")
+    if payload.credit_limit is not None:
+        card.credit_limit = Money.of(payload.credit_limit, card.currency).amount
+    if payload.billing_day is not None:
+        card.billing_day = payload.billing_day
+    if payload.due_day is not None:
+        card.due_day = payload.due_day
+    if payload.is_active is not None:
+        card.is_active = payload.is_active
+    await record_audit_log(
+        session,
+        user_id=user_id,
+        action="credit_card.update",
+        resource_type="credit_card",
+        resource_id=card.id,
+        details={"is_active": card.is_active},
+    )
+    await session.commit()
+    await session.refresh(card)
+    acc = (
+        await session.execute(
+            select(FinancialAccount).where(
+                FinancialAccount.id == card.account_id,
+                FinancialAccount.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    balances = await compute_account_balances(
+        session, user_id=user_id, accounts=[acc] if acc is not None else []
+    )
+    return _to_card_response(card, balances.get(card.account_id, Decimal("0.0000")))
 
 
 async def list_credit_cards(

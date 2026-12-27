@@ -770,6 +770,30 @@ export interface AuditLogResponse {
   created_at: string;
 }
 
+export interface FxRatesResponse {
+  base: string;
+  date: string;
+  rates: Record<string, number>;
+  source: string;
+  stale: boolean;
+}
+
+export interface ScenarioSimulateResponse {
+  final_nominal_corpus: string;
+  final_real_corpus: string;
+  total_contributed: string;
+  total_growth: string;
+  fire_target_today: string | null;
+  projected_fire_year: number | null;
+  points: Array<{
+    year: number;
+    nominal_corpus: string;
+    real_corpus: string;
+    total_contributed: string;
+    fire_target_nominal: string | null;
+  }>;
+}
+
 export interface AnalyticsInsightsResponse {
   currency: string;
   current_liquid_balance: string;
@@ -998,7 +1022,8 @@ export const apiClient = {
       amount: string;
       currency: string;
       source_account_id: string;
-      destination_account_id: string;
+      destination_account_id?: string | null;
+      splits?: Array<{ destination_account_id: string; amount: string }>;
       description: string;
       merchant?: string | null;
       occurred_at?: string;
@@ -1010,6 +1035,100 @@ export const apiClient = {
       body: payload,
       auth: true,
       idempotencyKey: idempotencyKey ?? generateId("idem"),
+    }),
+
+  updateAccount: (
+    accountId: string,
+    payload: { name?: string; institution?: string | null; is_active?: boolean },
+  ) =>
+    apiFetch<AccountResponse>(`/api/v1/accounts/${accountId}`, {
+      method: "PATCH",
+      body: payload,
+      auth: true,
+    }),
+
+  listTransactionReceipts: (transactionId: string) =>
+    apiFetch<DocumentResponse[]>(`/api/v1/transactions/${transactionId}/receipts`, { auth: true }),
+
+  attachTransactionReceipt: async (transactionId: string, file: File): Promise<DocumentResponse> => {
+    const token = getAccessToken();
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`${API_BASE_URL}/api/v1/transactions/${transactionId}/receipt`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: form,
+    });
+    if (!res.ok) {
+      let msg = `Receipt upload failed (${res.status}).`;
+      try {
+        const body = (await res.json()) as { error?: { message?: string } };
+        if (body.error?.message) msg = body.error.message;
+      } catch {
+        // fallback message
+      }
+      throw new ApiError(res.status, "UPLOAD_ERROR", msg);
+    }
+    return (await res.json()) as DocumentResponse;
+  },
+
+  getDocumentSignedUrl: (documentId: string) =>
+    apiFetch<{ signed_url: string | null; available: boolean }>(
+      `/api/v1/documents/${documentId}/signed-url`,
+      { auth: true },
+    ),
+
+  updateCreditCard: (
+    cardId: string,
+    payload: { credit_limit?: string; billing_day?: number; due_day?: number; is_active?: boolean },
+  ) =>
+    apiFetch<CreditCardResponse>(`/api/v1/credit-cards/${cardId}`, {
+      method: "PATCH",
+      body: payload,
+      auth: true,
+    }),
+
+  deleteSubscription: (id: string) =>
+    apiFetch<void>(`/api/v1/subscriptions/${id}`, { method: "DELETE", auth: true }),
+
+  deleteBudget: (id: string) =>
+    apiFetch<void>(`/api/v1/budgets/${id}`, { method: "DELETE", auth: true }),
+
+  deleteBill: (id: string) =>
+    apiFetch<void>(`/api/v1/bills/${id}`, { method: "DELETE", auth: true }),
+
+  deleteHolding: (id: string) =>
+    apiFetch<void>(`/api/v1/investments/holdings/${id}`, { method: "DELETE", auth: true }),
+
+  refreshHoldingPrice: (id: string) =>
+    apiFetch<HoldingResponse>(`/api/v1/investments/holdings/${id}/refresh-price`, {
+      method: "POST",
+      auth: true,
+    }),
+
+  deleteTaxRecord: (id: string) =>
+    apiFetch<void>(`/api/v1/tax/records/${id}`, { method: "DELETE", auth: true }),
+
+  deletePolicy: (id: string) =>
+    apiFetch<void>(`/api/v1/insurance/policies/${id}`, { method: "DELETE", auth: true }),
+
+  getFxRates: (base?: string) => {
+    const qs = base ? `?base=${encodeURIComponent(base)}` : "";
+    return apiFetch<FxRatesResponse>(`/api/v1/market/fx${qs}`, { auth: true });
+  },
+
+  simulateScenario: (payload: {
+    current_net_worth: string;
+    monthly_contribution: string;
+    annual_return_pct: string;
+    inflation_pct: string;
+    years: number;
+    monthly_expenses_today?: string | null;
+  }) =>
+    apiFetch<ScenarioSimulateResponse>("/api/v1/analytics/simulate", {
+      method: "POST",
+      body: payload,
+      auth: true,
     }),
 
   reverseTransaction: (id: string, reason = "Manual reversal") =>

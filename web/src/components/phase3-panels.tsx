@@ -42,6 +42,7 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
   const [data, setData] = useState<PortfolioSummaryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [symbol, setSymbol] = useState("");
   const [assetClass, setAssetClass] = useState("mutual_fund");
   const [qty, setQty] = useState("");
   const [avgCost, setAvgCost] = useState("");
@@ -93,6 +94,7 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
     try {
       await apiClient.createHolding({
         name,
+        symbol: symbol.trim() || null,
         asset_class: assetClass,
         quantity: qty,
         average_cost: avgCost,
@@ -101,6 +103,7 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
         currency,
       });
       setName("");
+      setSymbol("");
       setQty("");
       setAvgCost("");
       setCurrPrice("");
@@ -191,14 +194,50 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
                     >
                       {fmt(h.unrealized_gain, h.currency)} ({h.unrealized_gain_pct}%)
                     </p>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="mt-1 h-7 px-2 text-xs"
-                      onClick={() => setTxHoldingId(txHoldingId === h.id ? null : h.id)}
-                    >
-                      {txHoldingId === h.id ? "Close" : "Log tx"}
-                    </Button>
+                    <div className="mt-1 flex items-center justify-end gap-1">
+                      {h.symbol && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-xs"
+                          onClick={() =>
+                            void (async () => {
+                              setError(null);
+                              try {
+                                await apiClient.refreshHoldingPrice(h.id);
+                                await load();
+                              } catch (err) {
+                                setError(err instanceof ApiError ? err.message : "Could not refresh quote.");
+                              }
+                            })()
+                          }
+                        >
+                          Refresh quote
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => setTxHoldingId(txHoldingId === h.id ? null : h.id)}
+                      >
+                        {txHoldingId === h.id ? "Close" : "Log tx"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-xs"
+                        onClick={() =>
+                          void (async () => {
+                            if (!window.confirm(`Delete holding "${h.name}"?`)) return;
+                            await apiClient.deleteHolding(h.id);
+                            await load();
+                          })()
+                        }
+                      >
+                        Delete
+                      </Button>
+                    </div>
                   </div>
                   {txHoldingId === h.id && (
                     <form
@@ -276,6 +315,14 @@ export function InvestmentsPanel({ currency }: { currency: string }) {
                 placeholder="e.g. Nifty 50 ETF"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+              />
+            </FormField>
+            <FormField label="Ticker / AMFI code (optional)" htmlFor="inv-symbol">
+              <Input
+                id="inv-symbol"
+                placeholder="e.g. RELIANCE.NS or 120716"
+                value={symbol}
+                onChange={(e) => setSymbol(e.target.value)}
               />
             </FormField>
             <FormField label="Asset class" htmlFor="inv-class">
@@ -860,9 +907,24 @@ export function TaxPanel({ currency }: { currency: string }) {
                     {rec.record_type.replaceAll("_", " ")}
                   </p>
                 </div>
-                <span className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
-                  {fmt(rec.amount, rec.currency)}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="num-tabular font-semibold" style={{ color: "var(--text)" }}>
+                    {fmt(rec.amount, rec.currency)}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      void (async () => {
+                        if (!window.confirm(`Delete tax record "${rec.title}"?`)) return;
+                        await apiClient.deleteTaxRecord(rec.id);
+                        await load();
+                      })()
+                    }
+                  >
+                    Delete
+                  </Button>
+                </div>
               </li>
             ))}
           </ul>
@@ -976,6 +1038,20 @@ export function InsurancePanel({ currency }: { currency: string }) {
                     <p className="num-tabular text-xs" style={{ color: "var(--text-muted)" }}>
                       {fmt(p.annualized_premium, p.currency)}/yr
                     </p>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="mt-1 h-7 px-2 text-xs"
+                      onClick={() =>
+                        void (async () => {
+                          if (!window.confirm(`Delete policy "${p.policy_name}"?`)) return;
+                          await apiClient.deletePolicy(p.id);
+                          await load();
+                        })()
+                      }
+                    >
+                      Delete
+                    </Button>
                   </div>
                 </li>
               ))}

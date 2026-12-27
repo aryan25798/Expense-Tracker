@@ -101,6 +101,34 @@ async def create_bill(
     return _to_response(bill, date.today())
 
 
+async def delete_bill(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    bill_id: uuid.UUID,
+) -> None:
+    bill = (
+        await session.execute(select(Bill).where(Bill.id == bill_id, Bill.user_id == user_id))
+    ).scalar_one_or_none()
+    if bill is None:
+        raise NotFoundError("Bill not found.", code="BILL_NOT_FOUND")
+    if bill.status == BillStatus.PAID.value or bill.paid_transaction_id is not None:
+        raise ConflictError(
+            "Paid bills are linked to the ledger and cannot be deleted.",
+            code="BILL_PAID_LOCKED",
+        )
+    await session.delete(bill)
+    await record_audit_log(
+        session,
+        user_id=user_id,
+        action="bill.delete",
+        resource_type="bill",
+        resource_id=bill_id,
+        details={"title": bill.title},
+    )
+    await session.commit()
+
+
 async def list_bills(
     session: AsyncSession,
     *,

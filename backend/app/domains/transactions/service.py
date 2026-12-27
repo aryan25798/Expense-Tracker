@@ -237,21 +237,52 @@ async def create_transaction(
             return TransactionResponse.model_validate(existing_idem.response_body)
 
     money = Money.of(payload.amount, payload.currency)
+    splits = payload.splits or []
+    is_split = len(splits) >= 2
+
+    if is_split:
+        split_total = sum(
+            (Money.of(s.amount, money.currency).amount for s in splits),
+            Money.zero(money.currency).amount,
+        )
+        if split_total != money.amount:
+            raise ValidationError(
+                f"Split amounts ({split_total}) must equal transaction total ({money.amount}).",
+                code="SPLIT_SUM_MISMATCH",
+            )
+        target_ids = [payload.source_account_id, *[s.destination_account_id for s in splits]]
+    else:
+        assert payload.destination_account_id is not None
+        target_ids = [payload.source_account_id, payload.destination_account_id]
+
     acc_result = await session.execute(
         select(FinancialAccount).where(
             FinancialAccount.user_id == user_id,
-            FinancialAccount.id.in_([payload.source_account_id, payload.destination_account_id]),
+            FinancialAccount.id.in_(target_ids),
         )
     )
     accounts = {acc.id: acc for acc in acc_result.scalars().all()}
     source = accounts.get(payload.source_account_id)
-    destination = accounts.get(payload.destination_account_id)
     if source is None:
         raise NotFoundError("Source account not found.", code="SOURCE_ACCOUNT_NOT_FOUND")
-    if destination is None:
-        raise NotFoundError("Destination account not found.", code="DESTINATION_ACCOUNT_NOT_FOUND")
 
-    _validate_account_pairing(payload.tx_type, source, destination)
+    if is_split:
+        for s in splits:
+            dest = accounts.get(s.destination_account_id)
+            if dest is None:
+                raise NotFoundError(
+                    "Split destination account not found.",
+                    code="DESTINATION_ACCOUNT_NOT_FOUND",
+                )
+            _validate_account_pairing(payload.tx_type, source, dest)
+    else:
+        assert payload.destination_account_id is not None
+        destination = accounts.get(payload.destination_account_id)
+        if destination is None:
+            raise NotFoundError(
+                "Destination account not found.", code="DESTINATION_ACCOUNT_NOT_FOUND"
+            )
+        _validate_account_pairing(payload.tx_type, source, destination)
 
     occurred_at = ensure_utc(payload.occurred_at) if payload.occurred_at else datetime.now(UTC)
 
@@ -269,20 +300,55 @@ async def create_transaction(
     session.add(tx)
     await session.flush()
 
-    postings = [
-        PostingInput(
-            account_id=destination.id,
-            direction=PostingDirection.DEBIT,
-            amount=money.amount,
-            currency=money.currency,
-        ),
-        PostingInput(
-            account_id=source.id,
-            direction=PostingDirection.CREDIT,
-            amount=money.amount,
-            currency=money.currency,
-        ),
-    ]
+    if is_split:
+        postings = [
+            PostingInput(
+                account_id=s.destination_account_id,
+                direction=PostingDirection.DEBIT,
+                amount=Money.of(s.amount, money.currency).amount,
+                currency=money.currency,
+            )
+            for s in splits
+        ]
+        postings.append(
+            PostingInput(
+                account_id=source.id,
+                direction=PostingDirection.CREDIT,
+                amount=money.amount,
+                currency=money.currency,
+            )
+        )
+        audit_details: dict[str, object] = {
+            "tx_type": tx.tx_type,
+            "amount": money.to_str(),
+            "currency": money.currency,
+            "source_account_id": str(source.id),
+            "split_count": len(splits),
+        }
+    else:
+        assert payload.destination_account_id is not None
+        postings = [
+            PostingInput(
+                account_id=payload.destination_account_id,
+                direction=PostingDirection.DEBIT,
+                amount=money.amount,
+                currency=money.currency,
+            ),
+            PostingInput(
+                account_id=source.id,
+                direction=PostingDirection.CREDIT,
+                amount=money.amount,
+                currency=money.currency,
+            ),
+        ]
+        audit_details = {
+            "tx_type": tx.tx_type,
+            "amount": money.to_str(),
+            "currency": money.currency,
+            "source_account_id": str(source.id),
+            "destination_account_id": str(payload.destination_account_id),
+        }
+
     await post_journal_entry(
         session,
         user_id=user_id,
@@ -298,13 +364,7 @@ async def create_transaction(
         action="transaction.create",
         resource_type="transaction",
         resource_id=tx.id,
-        details={
-            "tx_type": tx.tx_type,
-            "amount": money.to_str(),
-            "currency": money.currency,
-            "source_account_id": str(source.id),
-            "destination_account_id": str(destination.id),
-        },
+        details=audit_details,
     )
 
     hydrated = (await _hydrate_transactions(session, user_id=user_id, txs=[tx]))[0]

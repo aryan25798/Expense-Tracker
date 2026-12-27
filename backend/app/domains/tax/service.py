@@ -146,6 +146,33 @@ async def create_tax_record(
     )
 
 
+async def delete_tax_record(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    record_id: uuid.UUID,
+) -> None:
+    from app.core.errors import NotFoundError
+
+    record = (
+        await session.execute(
+            select(TaxRecord).where(TaxRecord.id == record_id, TaxRecord.user_id == user_id)
+        )
+    ).scalar_one_or_none()
+    if record is None:
+        raise NotFoundError("Tax record not found.", code="TAX_RECORD_NOT_FOUND")
+    await session.delete(record)
+    await record_audit_log(
+        session,
+        user_id=user_id,
+        action="tax.record_delete",
+        resource_type="tax_record",
+        resource_id=record_id,
+        details={"financial_year": record.financial_year, "title": record.title},
+    )
+    await session.commit()
+
+
 async def list_tax_records(
     session: AsyncSession,
     *,

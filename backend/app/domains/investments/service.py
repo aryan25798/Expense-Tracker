@@ -115,6 +115,117 @@ async def create_holding(
     return _to_holding_response(holding)
 
 
+async def delete_holding(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    holding_id: uuid.UUID,
+) -> None:
+    holding = (
+        await session.execute(
+            select(InvestmentHolding).where(
+                InvestmentHolding.id == holding_id,
+                InvestmentHolding.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if holding is None:
+        raise NotFoundError("Investment holding not found.", code="HOLDING_NOT_FOUND")
+    await session.delete(holding)
+    await record_audit_log(
+        session,
+        user_id=user_id,
+        action="investment.holding_delete",
+        resource_type="investment_holding",
+        resource_id=holding_id,
+        details={"name": holding.name},
+    )
+    await session.commit()
+
+
+async def refresh_holding_quote(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    holding_id: uuid.UUID,
+) -> HoldingResponse:
+    """Fetch live NAV (AMFI code via mfapi.in) or market price (Yahoo Finance chart API)."""
+    import httpx
+
+    from app.core.errors import ServiceUnavailableError
+
+    holding = (
+        await session.execute(
+            select(InvestmentHolding).where(
+                InvestmentHolding.id == holding_id,
+                InvestmentHolding.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if holding is None:
+        raise NotFoundError("Investment holding not found.", code="HOLDING_NOT_FOUND")
+    symbol = (holding.symbol or "").strip()
+    if not symbol:
+        raise ValidationError(
+            "Add a ticker symbol (e.g. RELIANCE.NS) or 6-digit AMFI scheme code first.",
+            code="SYMBOL_REQUIRED",
+        )
+
+    price: Decimal | None = None
+    try:
+        async with httpx.AsyncClient(
+            timeout=6.0,
+            headers={"User-Agent": "MeridianPFCC/1.0"},
+        ) as client:
+            if symbol.isdigit():
+                resp = await client.get(f"https://api.mfapi.in/mf/{symbol}/latest")
+                if resp.status_code == 200:
+                    data = resp.json()
+                    items = data.get("data") or []
+                    if items and items[0].get("nav"):
+                        price = Decimal(str(items[0]["nav"]))
+            else:
+                resp = await client.get(
+                    f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1d"
+                )
+                if resp.status_code == 200:
+                    data = resp.json()
+                    raw_price = (
+                        data.get("chart", {})
+                        .get("result", [{}])[0]
+                        .get("meta", {})
+                        .get("regularMarketPrice")
+                    )
+                    if raw_price is not None:
+                        price = Decimal(str(raw_price))
+    except Exception as exc:
+        raise ServiceUnavailableError(
+            f"Live quote provider unreachable: {type(exc).__name__}",
+            code="QUOTE_PROVIDER_UNAVAILABLE",
+        ) from exc
+
+    if price is None or price <= Decimal("0"):
+        raise ServiceUnavailableError(
+            f"Could not fetch a valid market price for '{symbol}'.",
+            code="QUOTE_NOT_FOUND",
+        )
+
+    holding.current_price = price.quantize(SCALE)
+    holding.valuation_source = "verified_market"
+    holding.last_valued_at = datetime.now(UTC)
+    await record_audit_log(
+        session,
+        user_id=user_id,
+        action="investment.quote_refresh",
+        resource_type="investment_holding",
+        resource_id=holding.id,
+        details={"symbol": symbol, "price": f"{holding.current_price:.4f}"},
+    )
+    await session.commit()
+    await session.refresh(holding)
+    return _to_holding_response(holding)
+
+
 async def list_holdings(
     session: AsyncSession,
     *,

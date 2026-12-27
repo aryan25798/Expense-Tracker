@@ -17,7 +17,12 @@ from app.domains.insurance.schemas import (
     PolicyResponse,
     PolicyUpdateRequest,
 )
-from app.domains.insurance.service import create_policy, list_policies, update_policy
+from app.domains.insurance.service import (
+    create_policy,
+    delete_policy,
+    list_policies,
+    update_policy,
+)
 
 router = APIRouter(prefix="/insurance", tags=["insurance"])
 
@@ -49,3 +54,12 @@ async def patch_policy(
     return await update_policy(
         session, user_id=current_user.id, policy_id=policy_id, payload=payload
     )
+
+
+@router.delete("/policies/{policy_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_policy(
+    policy_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> None:
+    await delete_policy(session, user_id=current_user.id, policy_id=policy_id)

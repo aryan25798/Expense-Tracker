@@ -598,9 +598,40 @@ function WorkspaceInner({ user, onSignedOut }: FinanceWorkspaceProps) {
                               {acc.institution ? ` · ${acc.institution}` : ""}
                             </p>
                           </div>
-                          <span className="shrink-0 font-mono-num font-semibold" style={{ color: "var(--text)" }}>
-                            {formatMoney(acc.balance, acc.currency, prefs.number_locale)}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span className="font-mono-num font-semibold" style={{ color: "var(--text)" }}>
+                              {acc.account_type === "liability" && Number(acc.balance) < 0
+                                ? `${formatMoney(Math.abs(Number(acc.balance)), acc.currency, prefs.number_locale)} credit`
+                                : formatMoney(acc.balance, acc.currency, prefs.number_locale)}
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                void (async () => {
+                                  const nextName = window.prompt("Rename account", acc.name);
+                                  if (!nextName || nextName.trim() === acc.name) return;
+                                  await apiClient.updateAccount(acc.id, { name: nextName.trim() });
+                                  await loadAll();
+                                })()
+                              }
+                            >
+                              Rename
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() =>
+                                void (async () => {
+                                  if (!window.confirm(`Archive account "${acc.name}"? Ledger history is preserved.`)) return;
+                                  await apiClient.updateAccount(acc.id, { is_active: false });
+                                  await loadAll();
+                                })()
+                              }
+                            >
+                              Archive
+                            </Button>
+                          </div>
                         </li>
                       ))}
                     </ul>

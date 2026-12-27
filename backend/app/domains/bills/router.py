@@ -17,7 +17,7 @@ from app.domains.bills.schemas import (
     BillResponse,
     BillsListResponse,
 )
-from app.domains.bills.service import create_bill, list_bills, pay_bill
+from app.domains.bills.service import create_bill, delete_bill, list_bills, pay_bill
 
 router = APIRouter(prefix="/bills", tags=["bills"])
 
@@ -47,3 +47,12 @@ async def pay(
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> BillResponse:
     return await pay_bill(session, user_id=current_user.id, bill_id=bill_id, payload=payload)
+
+
+@router.delete("/{bill_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_bill(
+    bill_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> None:
+    await delete_bill(session, user_id=current_user.id, bill_id=bill_id)

@@ -11,8 +11,14 @@ from app.core.database import get_db_session
 from app.domains.analytics.schemas import (
     AnalyticsInsightsResponse,
     DashboardAnalyticsResponse,
+    ScenarioSimulateRequest,
+    ScenarioSimulateResponse,
 )
-from app.domains.analytics.service import get_analytics_insights, get_dashboard_analytics
+from app.domains.analytics.service import (
+    get_analytics_insights,
+    get_dashboard_analytics,
+    simulate_wealth_scenario,
+)
 from app.domains.auth.dependencies import get_current_user
 from app.domains.auth.models import User
 
@@ -45,3 +51,11 @@ async def insights(
         user_id=current_user.id,
         currency=currency or current_user.base_currency,
     )
+
+
+@router.post("/simulate", response_model=ScenarioSimulateResponse)
+async def simulate(
+    payload: ScenarioSimulateRequest,
+    _current_user: Annotated[User, Depends(get_current_user)],
+) -> ScenarioSimulateResponse:
+    return simulate_wealth_scenario(payload)

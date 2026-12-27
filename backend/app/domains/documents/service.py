@@ -33,6 +33,7 @@ from app.domains.documents.schemas import (
     ExtractedItemResponse,
     ItemReviewUpdateRequest,
 )
+from app.domains.documents.vision import extract_receipt_via_byok_vision
 from app.domains.transactions.models import Transaction, TransactionType
 from app.domains.transactions.schemas import TransactionCreateRequest
 from app.domains.transactions.service import create_transaction
@@ -131,6 +132,19 @@ async def upload_and_process_document(
         extracted_rows = extract_document_rows(file_format, data, default_currency)
     finally:
         DOCUMENT_CONCURRENCY_SEMAPHORE.release()
+
+    # Best-effort BYOK Vision/OCR for image receipts (falls back cleanly when unconfigured).
+    if file_format in {"png", "jpeg"}:
+        vision_rows = await extract_receipt_via_byok_vision(
+            session,
+            user_id=user_id,
+            file_format=file_format,
+            content_type=content_type,
+            data=data,
+            default_currency=default_currency,
+        )
+        if vision_rows:
+            extracted_rows = vision_rows
 
     # Targeted column projection matching only candidate amounts in uploaded rows.
     # Avoids loading a user's entire historical transaction table into RAM.
@@ -253,6 +267,125 @@ async def upload_and_process_document(
         document=_to_doc_response(doc),
         items=[_to_item_response(i) for i in staged_items],
     )
+
+
+async def attach_receipt_to_transaction(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    transaction_id: uuid.UUID,
+    filename: str,
+    content_type: str,
+    data: bytes,
+) -> DocumentResponse:
+    """Validate, scan, store, and link a receipt image/PDF to an owned transaction."""
+    tx = (
+        await session.execute(
+            select(Transaction).where(
+                Transaction.id == transaction_id,
+                Transaction.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if tx is None:
+        raise NotFoundError("Transaction not found.", code="TRANSACTION_NOT_FOUND")
+
+    if len(data) > MAX_DOCUMENT_BYTES:
+        raise ValidationError(
+            f"Receipt exceeds maximum allowed size of {MAX_DOCUMENT_BYTES // (1024 * 1024)} MB.",
+            code="DOCUMENT_TOO_LARGE",
+        )
+
+    is_clean, threat_reason = scan_bytes_for_threats(data)
+    if not is_clean:
+        raise ValidationError(
+            f"Upload rejected by security scan: {threat_reason}",
+            code="MALWARE_DETECTED",
+        )
+
+    file_format = detect_and_validate_format(filename, content_type, data)
+    if file_format not in {"png", "jpeg", "pdf"}:
+        raise ValidationError(
+            "Receipts must be PNG, JPEG, or PDF files.",
+            code="UNSUPPORTED_RECEIPT_FORMAT",
+        )
+
+    sha256_hash = hashlib.sha256(data).hexdigest()
+    storage_key = f"users/{user_id}/receipts/{transaction_id}/{sha256_hash}.{file_format}"
+    storage_result = await upload_private_document(storage_key, data, content_type)
+
+    doc = DocumentRecord(
+        user_id=user_id,
+        filename=filename[:255],
+        content_type=content_type[:120],
+        file_format=file_format,
+        size_bytes=len(data),
+        sha256_hash=sha256_hash,
+        storage_key=storage_key,
+        document_category="receipt",
+        malware_scan_status="clean",
+        status="attached",
+        extracted_row_count=0,
+        imported_row_count=0,
+        reconciliation_summary={
+            "linked_transaction_id": str(transaction_id),
+            "storage": storage_result,
+        },
+    )
+    session.add(doc)
+    await session.flush()
+
+    await record_audit_log(
+        session,
+        user_id=user_id,
+        action="transaction.receipt_attach",
+        resource_type="document",
+        resource_id=doc.id,
+        details={"transaction_id": str(transaction_id), "filename": doc.filename},
+    )
+    await session.commit()
+    await session.refresh(doc)
+    return _to_doc_response(doc)
+
+
+async def list_transaction_receipts(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    transaction_id: uuid.UUID,
+) -> list[DocumentResponse]:
+    """List receipt documents attached to a specific user-owned transaction."""
+    tx = (
+        await session.execute(
+            select(Transaction.id).where(
+                Transaction.id == transaction_id,
+                Transaction.user_id == user_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if tx is None:
+        raise NotFoundError("Transaction not found.", code="TRANSACTION_NOT_FOUND")
+
+    docs = list(
+        (
+            await session.execute(
+                select(DocumentRecord)
+                .where(
+                    DocumentRecord.user_id == user_id,
+                    DocumentRecord.document_category == "receipt",
+                )
+                .order_by(DocumentRecord.created_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    tx_id_str = str(transaction_id)
+    return [
+        _to_doc_response(d)
+        for d in docs
+        if (d.reconciliation_summary or {}).get("linked_transaction_id") == tx_id_str
+    ]
 
 
 async def list_documents(

@@ -57,6 +57,11 @@ export function TransactionDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [splitMode, setSplitMode] = useState(false);
+  const [splits, setSplits] = useState<Array<{ destination_account_id: string; amount: string }>>([
+    { destination_account_id: "", amount: "" },
+    { destination_account_id: "", amount: "" },
+  ]);
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Filtered accounts by transaction type
@@ -157,11 +162,30 @@ export function TransactionDrawer({
     if (!sourceId) {
       errs.source = "Select a source account.";
     }
-    if (!destId) {
-      errs.dest = "Select a destination account.";
-    }
-    if (sourceId && destId && sourceId === destId) {
-      errs.dest = "Source and destination must be different accounts.";
+    if (splitMode && txType === "expense") {
+      if (splits.length < 2) {
+        errs.dest = "Add at least 2 split lines.";
+      } else {
+        let sum = 0;
+        for (const s of splits) {
+          if (!s.destination_account_id || !AMOUNT_RE.test(s.amount.trim()) || Number(s.amount) <= 0) {
+            errs.dest = "Every split line needs an expense category and positive amount.";
+            break;
+          }
+          sum += Number(s.amount);
+        }
+        const totalNum = Number(trimmedAmt);
+        if (!errs.dest && Number.isFinite(totalNum) && Math.abs(sum - totalNum) > 0.0001) {
+          errs.dest = `Split total (${sum.toFixed(2)}) must equal transaction amount (${totalNum.toFixed(2)}).`;
+        }
+      }
+    } else {
+      if (!destId) {
+        errs.dest = "Select a destination account.";
+      }
+      if (sourceId && destId && sourceId === destId) {
+        errs.dest = "Source and destination must be different accounts.";
+      }
     }
     setFieldErrors(errs);
     return Object.keys(errs).length === 0;
@@ -186,12 +210,19 @@ export function TransactionDrawer({
     setSubmitting(true);
     try {
       const occurredIso = new Date(`${occurredDate}T12:00:00Z`).toISOString();
+      const useSplits = splitMode && txType === "expense";
       const result = await financeRepository.createTransactionLocalFirst({
         tx_type: txType,
         amount: amount.trim(),
         currency,
         source_account_id: sourceId,
-        destination_account_id: destId,
+        destination_account_id: useSplits ? undefined : destId,
+        splits: useSplits
+          ? splits.map((s) => ({
+              destination_account_id: s.destination_account_id,
+              amount: s.amount.trim(),
+            }))
+          : undefined,
         description: description.trim(),
         merchant: merchant.trim() || null,
         occurred_at: occurredIso,
@@ -371,6 +402,104 @@ export function TransactionDrawer({
           )}
         </FormField>
 
+        {txType === "expense" && (
+          <label
+            className="flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-xs"
+            style={{ borderColor: "var(--border)", color: "var(--text)" }}
+          >
+            <span>Split across multiple expense categories</span>
+            <input
+              type="checkbox"
+              checked={splitMode}
+              onChange={(e) => setSplitMode(e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+          </label>
+        )}
+
+        {splitMode && txType === "expense" ? (
+          <div
+            className="space-y-2.5 rounded-lg border p-3"
+            style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
+          >
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold" style={{ color: "var(--text)" }}>
+                Split lines
+              </span>
+              <span className="num-tabular" style={{ color: "var(--text-muted)" }}>
+                Remaining:{" "}
+                {symbol}
+                {(
+                  (Number(amount) || 0) -
+                  splits.reduce((acc, s) => acc + (Number(s.amount) || 0), 0)
+                ).toFixed(2)}
+              </span>
+            </div>
+            {splits.map((s, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-2">
+                <Select
+                  value={s.destination_account_id}
+                  onChange={(e) =>
+                    setSplits((prev) =>
+                      prev.map((row, i) =>
+                        i === idx ? { ...row, destination_account_id: e.target.value } : row,
+                      ),
+                    )
+                  }
+                  className="col-span-7 h-8 text-xs"
+                >
+                  <option value="">Category…</option>
+                  {destOptions.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </Select>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Amt"
+                  value={s.amount}
+                  onChange={(e) =>
+                    setSplits((prev) =>
+                      prev.map((row, i) => (i === idx ? { ...row, amount: e.target.value } : row)),
+                    )
+                  }
+                  className="num-tabular col-span-4 h-8 text-xs"
+                />
+                {splits.length > 2 && (
+                  <button
+                    type="button"
+                    aria-label="Remove split"
+                    className="col-span-1 text-xs cursor-pointer"
+                    style={{ color: "var(--neg-text)" }}
+                    onClick={() => setSplits((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            ))}
+            <div className="flex items-center justify-between">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  setSplits((prev) => [...prev, { destination_account_id: "", amount: "" }])
+                }
+              >
+                + Add split line
+              </Button>
+            </div>
+            {fieldErrors.dest && (
+              <p className="text-xs" style={{ color: "var(--neg-text)" }}>
+                {fieldErrors.dest}
+              </p>
+            )}
+          </div>
+        ) : (
         <FormField
           label={txType === "credit_card_payment" ? "To credit card" : "To"}
           htmlFor="tx-dest"
@@ -404,6 +533,7 @@ export function TransactionDrawer({
             </Select>
           )}
         </FormField>
+        )}
 
         {/* Progressive Disclosure: Date & Merchant */}
         <button

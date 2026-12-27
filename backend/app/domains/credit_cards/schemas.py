@@ -38,6 +38,13 @@ class CreditCardCreateRequest(BaseModel):
         return cleaned
 
 
+class CreditCardUpdateRequest(BaseModel):
+    credit_limit: Decimal | None = Field(default=None, gt=Decimal("0"))
+    billing_day: int | None = Field(default=None, ge=1, le=28)
+    due_day: int | None = Field(default=None, ge=1, le=28)
+    is_active: bool | None = None
+
+
 class CreditCardResponse(BaseModel):
     id: uuid.UUID
     account_id: uuid.UUID

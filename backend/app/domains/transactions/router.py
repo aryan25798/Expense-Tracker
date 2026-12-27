@@ -5,13 +5,18 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Query, status
+from fastapi import APIRouter, Depends, File, Header, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db_session
 from app.core.realtime import publish_realtime_sync
 from app.domains.auth.dependencies import get_current_user
 from app.domains.auth.models import User
+from app.domains.documents.schemas import DocumentResponse
+from app.domains.documents.service import (
+    attach_receipt_to_transaction,
+    list_transaction_receipts,
+)
 from app.domains.transactions.models import TransactionStatus, TransactionType
 from app.domains.transactions.schemas import (
     TransactionCreateRequest,
@@ -107,3 +112,36 @@ async def reverse(
         entity_id=str(tx.id),
     )
     return tx
+
+
+@router.post(
+    "/{transaction_id}/receipt",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def attach_receipt(
+    transaction_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    file: Annotated[UploadFile, File()],
+) -> DocumentResponse:
+    data = await file.read()
+    return await attach_receipt_to_transaction(
+        session,
+        user_id=current_user.id,
+        transaction_id=transaction_id,
+        filename=file.filename or "receipt.bin",
+        content_type=file.content_type or "application/octet-stream",
+        data=data,
+    )
+
+
+@router.get("/{transaction_id}/receipts", response_model=list[DocumentResponse])
+async def get_receipts(
+    transaction_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[DocumentResponse]:
+    return await list_transaction_receipts(
+        session, user_id=current_user.id, transaction_id=transaction_id
+    )

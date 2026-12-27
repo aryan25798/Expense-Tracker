@@ -91,6 +91,33 @@ async def create_policy(
     return _to_response(policy)
 
 
+async def delete_policy(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    policy_id: uuid.UUID,
+) -> None:
+    policy = (
+        await session.execute(
+            select(InsurancePolicy).where(
+                InsurancePolicy.id == policy_id, InsurancePolicy.user_id == user_id
+            )
+        )
+    ).scalar_one_or_none()
+    if policy is None:
+        raise NotFoundError("Insurance policy not found.", code="POLICY_NOT_FOUND")
+    await session.delete(policy)
+    await record_audit_log(
+        session,
+        user_id=user_id,
+        action="insurance.policy_delete",
+        resource_type="insurance_policy",
+        resource_id=policy_id,
+        details={"policy_name": policy.policy_name},
+    )
+    await session.commit()
+
+
 async def list_policies(
     session: AsyncSession,
     *,

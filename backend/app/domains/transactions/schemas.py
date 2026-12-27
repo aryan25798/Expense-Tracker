@@ -6,10 +6,15 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.domains.ledger.schemas import PostingResponse
 from app.domains.transactions.models import TransactionType
+
+
+class TransactionSplitInput(BaseModel):
+    destination_account_id: uuid.UUID
+    amount: Decimal = Field(gt=Decimal("0"))
 
 
 class TransactionCreateRequest(BaseModel):
@@ -17,7 +22,8 @@ class TransactionCreateRequest(BaseModel):
     amount: Decimal = Field(gt=Decimal("0"))
     currency: str = Field(default="INR", min_length=3, max_length=3)
     source_account_id: uuid.UUID
-    destination_account_id: uuid.UUID
+    destination_account_id: uuid.UUID | None = None
+    splits: list[TransactionSplitInput] | None = None
     description: str = Field(min_length=1, max_length=500)
     merchant: str | None = Field(default=None, max_length=160)
     occurred_at: datetime | None = None
@@ -29,6 +35,24 @@ class TransactionCreateRequest(BaseModel):
         if len(code) != 3 or not code.isalpha():
             raise ValueError("currency must be a 3-letter ISO-4217 code.")
         return code
+
+    @model_validator(mode="after")
+    def _validate_destination_or_splits(self) -> TransactionCreateRequest:
+        has_splits = bool(self.splits)
+        if has_splits:
+            if self.tx_type not in {
+                TransactionType.EXPENSE,
+                TransactionType.FEE,
+                TransactionType.CREDIT_CARD_PURCHASE,
+            }:
+                raise ValueError(
+                    "Split transactions are supported for expense, fee, and credit_card_purchase."
+                )
+            if self.splits is None or len(self.splits) < 2:
+                raise ValueError("Provide at least 2 splits when using split transactions.")
+        elif self.destination_account_id is None:
+            raise ValueError("destination_account_id is required unless splits are provided.")
+        return self
 
 
 class TransactionReverseRequest(BaseModel):

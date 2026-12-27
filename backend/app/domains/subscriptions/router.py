@@ -19,6 +19,7 @@ from app.domains.subscriptions.schemas import (
 )
 from app.domains.subscriptions.service import (
     create_subscription,
+    delete_subscription,
     list_subscriptions,
     update_subscription,
 )
@@ -52,4 +53,15 @@ async def patch_one(
 ) -> SubscriptionResponse:
     return await update_subscription(
         session, user_id=current_user.id, subscription_id=subscription_id, payload=payload
+    )
+
+
+@router.delete("/{subscription_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_one(
+    subscription_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> None:
+    await delete_subscription(
+        session, user_id=current_user.id, subscription_id=subscription_id
     )

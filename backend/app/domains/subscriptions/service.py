@@ -94,6 +94,33 @@ async def create_subscription(
     return _to_response(sub)
 
 
+async def delete_subscription(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    subscription_id: uuid.UUID,
+) -> None:
+    sub = (
+        await session.execute(
+            select(Subscription).where(
+                Subscription.id == subscription_id, Subscription.user_id == user_id
+            )
+        )
+    ).scalar_one_or_none()
+    if sub is None:
+        raise NotFoundError("Subscription not found.", code="SUBSCRIPTION_NOT_FOUND")
+    await session.delete(sub)
+    await record_audit_log(
+        session,
+        user_id=user_id,
+        action="subscription.delete",
+        resource_type="subscription",
+        resource_id=subscription_id,
+        details={"provider": sub.provider},
+    )
+    await session.commit()
+
+
 async def list_subscriptions(
     session: AsyncSession,
     *,

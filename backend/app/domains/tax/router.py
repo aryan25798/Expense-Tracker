@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
@@ -15,7 +16,12 @@ from app.domains.tax.schemas import (
     TaxRecordResponse,
     TaxSummaryResponse,
 )
-from app.domains.tax.service import create_tax_record, get_tax_summary, list_tax_records
+from app.domains.tax.service import (
+    create_tax_record,
+    delete_tax_record,
+    get_tax_summary,
+    list_tax_records,
+)
 
 router = APIRouter(prefix="/tax", tags=["tax"])
 
@@ -38,6 +44,15 @@ async def get_records(
     return await list_tax_records(
         session, user_id=current_user.id, financial_year=financial_year
     )
+
+
+@router.delete("/records/{record_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_record(
+    record_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> None:
+    await delete_tax_record(session, user_id=current_user.id, record_id=record_id)
 
 
 @router.get("/summary", response_model=TaxSummaryResponse)

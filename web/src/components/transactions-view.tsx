@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Search } from "lucide-react";
+import { ChevronDown, ChevronUp, Paperclip, Search } from "lucide-react";
 import {
   apiClient,
   ApiError,
   type AccountResponse,
+  type DocumentResponse,
   type TransactionResponse,
   type TransactionType,
 } from "@/lib/api-client";
@@ -63,6 +64,47 @@ export function TransactionsView({
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmReverseId, setConfirmReverseId] = useState<string | null>(null);
+  const [receiptsByTx, setReceiptsByTx] = useState<Record<string, DocumentResponse[]>>({});
+  const [uploadingReceiptTx, setUploadingReceiptTx] = useState<string | null>(null);
+
+  const loadReceipts = useCallback(async (txId: string) => {
+    try {
+      const res = await apiClient.listTransactionReceipts(txId);
+      setReceiptsByTx((prev) => ({ ...prev, [txId]: res.data }));
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
+  async function handleAttachReceipt(txId: string, file: File | null) {
+    if (!file) return;
+    setUploadingReceiptTx(txId);
+    try {
+      await apiClient.attachTransactionReceipt(txId, file);
+      toast.push({ tone: "success", message: "Receipt attached." });
+      await loadReceipts(txId);
+    } catch (err) {
+      toast.push({
+        tone: "error",
+        message: err instanceof ApiError ? err.message : "Failed to attach receipt.",
+      });
+    } finally {
+      setUploadingReceiptTx(null);
+    }
+  }
+
+  async function handleOpenReceipt(docId: string) {
+    try {
+      const res = await apiClient.getDocumentSignedUrl(docId);
+      if (res.data.available && res.data.signed_url) {
+        window.open(res.data.signed_url, "_blank", "noopener,noreferrer");
+      } else {
+        toast.push({ tone: "info", message: "Receipt metadata saved (storage URL unavailable in this environment)." });
+      }
+    } catch {
+      toast.push({ tone: "error", message: "Could not open receipt." });
+    }
+  }
   const [confirmBulkOpen, setConfirmBulkOpen] = useState(false);
   const [reversing, setReversing] = useState(false);
 
@@ -412,7 +454,11 @@ export function TransactionsView({
                           <td className="px-3 row-pad text-right">
                             <button
                               type="button"
-                              onClick={() => setExpandedId(isExpanded ? null : tx.id)}
+                              onClick={() => {
+                                const nextId = isExpanded ? null : tx.id;
+                                setExpandedId(nextId);
+                                if (nextId && !isPending) void loadReceipts(nextId);
+                              }}
                               aria-expanded={isExpanded}
                               aria-label="Toggle postings"
                               className="rounded p-1 cursor-pointer"
@@ -446,6 +492,54 @@ export function TransactionsView({
                                     </span>
                                   </div>
                                 ))}
+                                {!isPending && (
+                                  <div
+                                    className="mt-3 space-y-1.5 border-t pt-2.5"
+                                    style={{ borderColor: "var(--border)" }}
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <span
+                                        className="inline-flex items-center gap-1 font-semibold"
+                                        style={{ color: "var(--text-secondary)" }}
+                                      >
+                                        <Paperclip className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                        Receipts ({(receiptsByTx[tx.id] ?? []).length})
+                                      </span>
+                                      <label className="cursor-pointer font-medium underline" style={{ color: "var(--accent)" }}>
+                                        {uploadingReceiptTx === tx.id ? "Uploading…" : "Attach receipt (PNG/JPG/PDF)"}
+                                        <input
+                                          type="file"
+                                          accept="image/png,image/jpeg,application/pdf"
+                                          className="sr-only"
+                                          disabled={uploadingReceiptTx === tx.id}
+                                          onChange={(e) => {
+                                            void handleAttachReceipt(tx.id, e.target.files?.[0] ?? null);
+                                            e.target.value = "";
+                                          }}
+                                        />
+                                      </label>
+                                    </div>
+                                    {(receiptsByTx[tx.id] ?? []).length > 0 && (
+                                      <ul className="space-y-1">
+                                        {(receiptsByTx[tx.id] ?? []).map((doc) => (
+                                          <li key={doc.id} className="flex items-center justify-between gap-2">
+                                            <span className="truncate" style={{ color: "var(--text)" }}>
+                                              {doc.filename}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => void handleOpenReceipt(doc.id)}
+                                              className="shrink-0 font-medium underline cursor-pointer"
+                                              style={{ color: "var(--accent)" }}
+                                            >
+                                              Open
+                                            </button>
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    )}
+                                  </div>
+                                )}
                                 <div
                                   className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5"
                                   style={{ borderColor: "var(--border)" }}
@@ -493,7 +587,11 @@ export function TransactionsView({
                         <li key={tx.id} className="tx-row-virtual px-4 row-pad">
                           <button
                             type="button"
-                            onClick={() => setExpandedId(isExpanded ? null : tx.id)}
+                            onClick={() => {
+                              const nextId = isExpanded ? null : tx.id;
+                              setExpandedId(nextId);
+                              if (nextId) void loadReceipts(nextId);
+                            }}
                             className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
                           >
                             <div className="min-w-0">
@@ -522,6 +620,43 @@ export function TransactionsView({
                               }}
                             >
                               <p style={{ color: "var(--text-secondary)" }}>{accountPath(tx)}</p>
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <span
+                                  className="inline-flex items-center gap-1 font-semibold"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  <Paperclip className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                  Receipts ({(receiptsByTx[tx.id] ?? []).length})
+                                </span>
+                                <label className="cursor-pointer font-medium underline" style={{ color: "var(--accent)" }}>
+                                  {uploadingReceiptTx === tx.id ? "Uploading…" : "Attach receipt (PNG/JPG/PDF)"}
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,application/pdf"
+                                    className="sr-only"
+                                    disabled={uploadingReceiptTx === tx.id}
+                                    onChange={(e) => {
+                                      void handleAttachReceipt(tx.id, e.target.files?.[0] ?? null);
+                                      e.target.value = "";
+                                    }}
+                                  />
+                                </label>
+                              </div>
+                              {(receiptsByTx[tx.id] ?? []).map((doc) => (
+                                <div key={doc.id} className="flex items-center justify-between gap-2">
+                                  <span className="truncate" style={{ color: "var(--text)" }}>
+                                    {doc.filename}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleOpenReceipt(doc.id)}
+                                    className="shrink-0 font-medium underline cursor-pointer"
+                                    style={{ color: "var(--accent)" }}
+                                  >
+                                    Open
+                                  </button>
+                                </div>
+                              ))}
                               <p style={{ color: "var(--text-muted)" }}>
                                 Edits are made via reversal + new entry to preserve the audit trail.
                               </p>

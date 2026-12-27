@@ -17,7 +17,12 @@ from app.domains.budgets.schemas import (
     BudgetsListResponse,
     BudgetUpdateRequest,
 )
-from app.domains.budgets.service import create_budget, list_budgets, update_budget
+from app.domains.budgets.service import (
+    create_budget,
+    delete_budget,
+    list_budgets,
+    update_budget,
+)
 
 router = APIRouter(prefix="/budgets", tags=["budgets"])
 
@@ -49,3 +54,12 @@ async def patch_one(
     return await update_budget(
         session, user_id=current_user.id, budget_id=budget_id, payload=payload
     )
+
+
+@router.delete("/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_one(
+    budget_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> None:
+    await delete_budget(session, user_id=current_user.id, budget_id=budget_id)

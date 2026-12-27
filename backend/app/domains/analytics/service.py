@@ -19,6 +19,9 @@ from app.domains.analytics.schemas import (
     ExpenseBreakdownItem,
     MonthlyCashFlowPoint,
     RecurringExpenseHint,
+    ScenarioSimulateRequest,
+    ScenarioSimulateResponse,
+    ScenarioYearPoint,
     SpendAnomalyHint,
 )
 from app.domains.bills.service import list_bills
@@ -301,4 +304,59 @@ async def get_analytics_insights(
         projected_30d_balance=f"{projected_30d:.4f}",
         probable_recurring=recurring[:5],
         spend_anomalies=anomalies[:5],
+    )
+
+
+def simulate_wealth_scenario(payload: ScenarioSimulateRequest) -> ScenarioSimulateResponse:
+    """Deterministic monthly compounding wealth & FIRE projection simulator."""
+    corpus = Decimal(str(payload.current_net_worth))
+    monthly_contrib = Decimal(str(payload.monthly_contribution))
+    total_contributed = corpus
+    monthly_rate = (Decimal(str(payload.annual_return_pct)) / Decimal("100")) / Decimal("12")
+    annual_inflation = Decimal(str(payload.inflation_pct)) / Decimal("100")
+
+    fire_target_today: Decimal | None = None
+    if payload.monthly_expenses_today is not None and payload.monthly_expenses_today > 0:
+        # Classic 4% safe-withdrawal rule (25x annual expenses).
+        fire_target_today = (
+            Decimal(str(payload.monthly_expenses_today)) * Decimal("12") * Decimal("25")
+        ).quantize(SCALE)
+
+    points: list[ScenarioYearPoint] = []
+    projected_fire_year: int | None = None
+
+    for year in range(1, payload.years + 1):
+        for _ in range(12):
+            corpus = corpus * (Decimal("1") + monthly_rate) + monthly_contrib
+            total_contributed += monthly_contrib
+
+        inflation_factor = (Decimal("1") + annual_inflation) ** year
+        real_corpus = (corpus / inflation_factor).quantize(SCALE)
+        fire_nominal: Decimal | None = None
+        if fire_target_today is not None:
+            fire_nominal = (fire_target_today * inflation_factor).quantize(SCALE)
+            if projected_fire_year is None and corpus >= fire_nominal:
+                projected_fire_year = year
+
+        points.append(
+            ScenarioYearPoint(
+                year=year,
+                nominal_corpus=f"{corpus.quantize(SCALE):.4f}",
+                real_corpus=f"{real_corpus:.4f}",
+                total_contributed=f"{total_contributed.quantize(SCALE):.4f}",
+                fire_target_nominal=f"{fire_nominal:.4f}" if fire_nominal is not None else None,
+            )
+        )
+
+    final_nominal = corpus.quantize(SCALE)
+    final_real = Decimal(points[-1].real_corpus) if points else final_nominal
+    final_contrib = total_contributed.quantize(SCALE)
+    return ScenarioSimulateResponse(
+        final_nominal_corpus=f"{final_nominal:.4f}",
+        final_real_corpus=f"{final_real:.4f}",
+        total_contributed=f"{final_contrib:.4f}",
+        total_growth=f"{(final_nominal - final_contrib).quantize(SCALE):.4f}",
+        fire_target_today=f"{fire_target_today:.4f}" if fire_target_today is not None else None,
+        projected_fire_year=projected_fire_year,
+        points=points,
     )

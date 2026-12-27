@@ -19,8 +19,10 @@ from app.domains.investments.schemas import (
 )
 from app.domains.investments.service import (
     create_holding,
+    delete_holding,
     list_holdings,
     record_investment_transaction,
+    refresh_holding_quote,
 )
 
 router = APIRouter(prefix="/investments", tags=["investments"])
@@ -57,3 +59,21 @@ async def add_holding_tx(
     return await record_investment_transaction(
         session, user_id=current_user.id, holding_id=holding_id, payload=payload
     )
+
+
+@router.delete("/holdings/{holding_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_holding(
+    holding_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> None:
+    await delete_holding(session, user_id=current_user.id, holding_id=holding_id)
+
+
+@router.post("/holdings/{holding_id}/refresh-price", response_model=HoldingResponse)
+async def refresh_price(
+    holding_id: uuid.UUID,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> HoldingResponse:
+    return await refresh_holding_quote(session, user_id=current_user.id, holding_id=holding_id)

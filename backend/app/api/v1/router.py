@@ -24,6 +24,7 @@ from app.domains.insurance.router import router as insurance_router
 from app.domains.investments.router import router as investments_router
 from app.domains.ledger.router import router as ledger_router
 from app.domains.loans.router import router as loans_router
+from app.domains.market.router import router as market_router
 from app.domains.mcp.router import router as mcp_router
 from app.domains.net_worth.router import router as net_worth_router
 from app.domains.notifications.router import router as notifications_router
@@ -61,6 +62,7 @@ router.include_router(goals_router)
 router.include_router(preferences_router)
 router.include_router(search_router)
 router.include_router(cron_router)
+router.include_router(market_router)
 
 PLANNED_MODULES: list[dict[str, Any]] = [
     {"name": "auth", "phase": 1, "status": "active"},

@@ -7,9 +7,19 @@ import {
   ApiError,
   type DashboardAnalyticsResponse,
   type NotificationsListResponse,
+  type ScenarioSimulateResponse,
 } from "@/lib/api-client";
 import { CashFlowBarChart } from "./ui/charts";
-import { Badge, Button, EmptyState, ErrorBanner, Panel, SkeletonRows } from "./ui/primitives";
+import {
+  Badge,
+  Button,
+  EmptyState,
+  ErrorBanner,
+  FormField,
+  Input,
+  Panel,
+  SkeletonRows,
+} from "./ui/primitives";
 
 function fmt(amount: string, currency: string): string {
   const num = Number(amount);
@@ -28,6 +38,33 @@ export function AnalyticsNotificationsPanel({ currency }: { currency: string }) 
   const [notifs, setNotifs] = useState<NotificationsListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const [simMonthly, setSimMonthly] = useState("25000");
+  const [simReturn, setSimReturn] = useState("11");
+  const [simInflation, setSimInflation] = useState("6");
+  const [simYears, setSimYears] = useState("15");
+  const [simExpenses, setSimExpenses] = useState("50000");
+  const [simResult, setSimResult] = useState<ScenarioSimulateResponse | null>(null);
+  const [simBusy, setSimBusy] = useState(false);
+
+  async function runSimulation() {
+    setSimBusy(true);
+    try {
+      const res = await apiClient.simulateScenario({
+        current_net_worth: analytics?.net_worth ?? "0",
+        monthly_contribution: simMonthly || "0",
+        annual_return_pct: simReturn || "0",
+        inflation_pct: simInflation || "0",
+        years: Math.max(1, Math.min(50, Number(simYears) || 15)),
+        monthly_expenses_today: simExpenses ? simExpenses : null,
+      });
+      setSimResult(res.data);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to run simulation.");
+    } finally {
+      setSimBusy(false);
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -230,6 +267,119 @@ export function AnalyticsNotificationsPanel({ currency }: { currency: string }) 
               </li>
             ))}
           </ul>
+        )}
+      </Panel>
+
+      <Panel
+        title="Wealth & FIRE Scenario Simulator"
+        subtitle="Deterministic monthly compounding from your current net worth"
+        action={<Badge tone="info">Projection · Estimate</Badge>}
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <FormField label="Monthly invest" htmlFor="sim-monthly">
+            <Input
+              id="sim-monthly"
+              type="number"
+              min="0"
+              value={simMonthly}
+              onChange={(e) => setSimMonthly(e.target.value)}
+              className="num-tabular h-9 text-xs"
+            />
+          </FormField>
+          <FormField label="Annual return (%)" htmlFor="sim-return">
+            <Input
+              id="sim-return"
+              type="number"
+              step="0.5"
+              min="0"
+              max="30"
+              value={simReturn}
+              onChange={(e) => setSimReturn(e.target.value)}
+              className="num-tabular h-9 text-xs"
+            />
+          </FormField>
+          <FormField label="Inflation (%)" htmlFor="sim-inflation">
+            <Input
+              id="sim-inflation"
+              type="number"
+              step="0.5"
+              min="0"
+              max="15"
+              value={simInflation}
+              onChange={(e) => setSimInflation(e.target.value)}
+              className="num-tabular h-9 text-xs"
+            />
+          </FormField>
+          <FormField label="Horizon (years)" htmlFor="sim-years">
+            <Input
+              id="sim-years"
+              type="number"
+              min="1"
+              max="50"
+              value={simYears}
+              onChange={(e) => setSimYears(e.target.value)}
+              className="num-tabular h-9 text-xs"
+            />
+          </FormField>
+          <FormField label="Monthly spend" htmlFor="sim-spend">
+            <Input
+              id="sim-spend"
+              type="number"
+              min="0"
+              value={simExpenses}
+              onChange={(e) => setSimExpenses(e.target.value)}
+              className="num-tabular h-9 text-xs"
+            />
+          </FormField>
+        </div>
+        <div className="mt-3 flex justify-end">
+          <Button size="sm" loading={simBusy} onClick={() => void runSimulation()}>
+            Run projection
+          </Button>
+        </div>
+        {simResult && (
+          <div className="mt-4 space-y-4 border-t pt-4" style={{ borderColor: "var(--border)" }}>
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div>
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>Nominal corpus</p>
+                <p className="num-tabular text-base font-semibold" style={{ color: "var(--text)" }}>
+                  {fmt(simResult.final_nominal_corpus, currency)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>Real value (today&apos;s {currency})</p>
+                <p className="num-tabular text-base font-semibold" style={{ color: "var(--pos-text)" }}>
+                  {fmt(simResult.final_real_corpus, currency)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>Total contributed</p>
+                <p className="num-tabular text-base font-semibold" style={{ color: "var(--text)" }}>
+                  {fmt(simResult.total_contributed, currency)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs" style={{ color: "var(--text-muted)" }}>Projected FIRE year</p>
+                <p className="num-tabular text-base font-semibold" style={{ color: "var(--accent)" }}>
+                  {simResult.projected_fire_year ? `Year ${simResult.projected_fire_year}` : `>${simYears} yrs`}
+                </p>
+              </div>
+            </div>
+            <div className="flex h-28 items-end gap-1 pt-2" role="img" aria-label="Projected wealth growth bars">
+              {simResult.points.map((pt) => {
+                const maxVal = Math.max(Number(simResult.final_nominal_corpus), 1);
+                const heightPct = Math.max(4, (Number(pt.nominal_corpus) / maxVal) * 100);
+                return (
+                  <div
+                    key={pt.year}
+                    title={`Year ${pt.year}: ${fmt(pt.nominal_corpus, currency)}`}
+                    className="flex-1 rounded-t"
+                    style={{ height: `${heightPct}%`, backgroundColor: "var(--accent)", opacity: 0.82 }}
+                  />
+                );
+              })}
+            </div>
+          </div>
         )}
       </Panel>
     </div>

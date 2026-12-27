@@ -15,6 +15,7 @@ from app.domains.credit_cards.schemas import (
     CreditCardCreateRequest,
     CreditCardResponse,
     CreditCardsSummaryResponse,
+    CreditCardUpdateRequest,
     StatementCreateRequest,
     StatementPayRequest,
     StatementResponse,
@@ -25,6 +26,7 @@ from app.domains.credit_cards.service import (
     list_credit_cards,
     list_statements,
     pay_statement,
+    update_credit_card,
 )
 
 router = APIRouter(prefix="/credit-cards", tags=["credit_cards"])
@@ -45,6 +47,18 @@ async def list_all(
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> CreditCardsSummaryResponse:
     return await list_credit_cards(session, user_id=current_user.id)
+
+
+@router.patch("/{card_id}", response_model=CreditCardResponse)
+async def patch_card(
+    card_id: uuid.UUID,
+    payload: CreditCardUpdateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> CreditCardResponse:
+    return await update_credit_card(
+        session, user_id=current_user.id, card_id=card_id, payload=payload
+    )
 
 
 @router.post(

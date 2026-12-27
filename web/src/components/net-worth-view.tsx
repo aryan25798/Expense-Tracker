@@ -5,6 +5,7 @@ import { Camera, Scale } from "lucide-react";
 import {
   apiClient,
   ApiError,
+  type FxRatesResponse,
   type NetWorthSnapshotResponse,
   type NetWorthSummaryResponse,
 } from "@/lib/api-client";
@@ -20,6 +21,7 @@ export function NetWorthView({ currency }: { currency: string }) {
 
   const [current, setCurrent] = useState<NetWorthSummaryResponse | null>(null);
   const [snapshots, setSnapshots] = useState<NetWorthSnapshotResponse[]>([]);
+  const [fx, setFx] = useState<FxRatesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,12 +30,14 @@ export function NetWorthView({ currency }: { currency: string }) {
     setLoading(true);
     setError(null);
     try {
-      const [cRes, sRes] = await Promise.all([
+      const [cRes, sRes, fxRes] = await Promise.all([
         apiClient.getCurrentNetWorth(currency),
         apiClient.getNetWorthSnapshots(currency),
+        apiClient.getFxRates(currency).catch(() => ({ data: null as FxRatesResponse | null })),
       ]);
       setCurrent(cRes.data);
       setSnapshots(sRes.data);
+      setFx(fxRes.data);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load net worth.");
     } finally {
@@ -90,7 +94,13 @@ export function NetWorthView({ currency }: { currency: string }) {
                 { label: "Ledger Assets", value: fmt(current.ledger_assets) },
                 { label: "Investments", value: fmt(current.investment_value) },
                 { label: "Total Assets", value: fmt(current.total_assets) },
-                { label: "Liabilities", value: fmt(current.total_liabilities) },
+                {
+                  label: "Liabilities",
+                  value:
+                    Number(current.total_liabilities) < 0
+                      ? `${fmt(Math.abs(Number(current.total_liabilities)))} credit`
+                      : fmt(current.total_liabilities),
+                },
                 { label: "Net Worth", value: fmt(current.net_worth), hero: true },
               ].map((m) => (
                 <div
@@ -140,6 +150,42 @@ export function NetWorthView({ currency }: { currency: string }) {
           </div>
         )}
       </Panel>
+
+      {current && fx && (
+        <Panel
+          title="Multi-Currency Snapshot"
+          subtitle={`Reference FX from ${fx.source === "ecb_frankfurter" ? `ECB / Frankfurter (${fx.date})` : "static fallback"}`}
+        >
+          <div className="grid gap-3 sm:grid-cols-5">
+            {["USD", "EUR", "GBP", "SGD", "AED"]
+              .filter((code) => code !== currency && fx.rates[code] !== undefined)
+              .map((code) => {
+                const converted = (Number(current.net_worth) || 0) * fx.rates[code]!;
+                return (
+                  <div
+                    key={code}
+                    className="rounded-lg border p-3"
+                    style={{
+                      backgroundColor: "var(--surface-subtle)",
+                      borderColor: "var(--border)",
+                    }}
+                  >
+                    <p className="text-xs font-medium" style={{ color: "var(--text-muted)" }}>
+                      {code} {fx.stale ? "(est.)" : ""}
+                    </p>
+                    <p className="num-tabular mt-0.5 text-sm font-semibold" style={{ color: "var(--text)" }}>
+                      {new Intl.NumberFormat("en-US", {
+                        style: "currency",
+                        currency: code,
+                        maximumFractionDigits: 0,
+                      }).format(converted)}
+                    </p>
+                  </div>
+                );
+              })}
+          </div>
+        </Panel>
+      )}
 
       <Panel
         title="Snapshot History"
